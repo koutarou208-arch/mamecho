@@ -28,6 +28,7 @@ const ORGANIZE_RECORD_BYTES = 170000; // Claude に渡す記録の大きさの�
 const ORGANIZE_HINT_LIMIT = 120;      // 「二重かも」などの候補を、種類ごとに渡すいちばん多い数
 const ORGANIZE_NEAR_DAYS = 3;         // 手入力と取り込みを「同じ買い物かも」とみる、日付のずれ（日）
 const ORGANIZE_WORDS = /整理|直して|なおして|消して|けして|削除/; // 「整理して」として受けることば
+const NOT_ORGANIZE_WORDS = /会話|チャット|予算|目標|設定|パスフレーズ|ロック|口座/; // 記録の整理ではないお願い（「会話を消して」など。整理は記録しか直さない）
 const UNSORTED_SUBS = ['未分類', '雑費', '使途不明金', '']; // 「まだ分けていない」とみなす中項目
 const ORGANIZE_TYPE_WORDS = { expense: '支出', income: '収入', transfer: '振替', adjust: '残高修正' };
 
@@ -39,10 +40,11 @@ const ORGANIZE_TYPE_WORDS = { expense: '支出', income: '収入', transfer: '�
 /**
  * 「Claude と話す」に書いた文が、整理のお願いか。
  * 「整理して」「二重を消して」などのことばがあり、質問（？）でなく、短い文なら整理のお願いとみる。
+ * 「会話を消して」「予算を直して」のような、記録のことでないお願いは、ふつうの会話にする（確認なしで記録を直すので、取りちがえない）。
  */
 function isOrganizeRequest(text) {
   const plain = String(text || '');
-  return ORGANIZE_WORDS.test(plain) && !/[?？]/.test(plain) && plain.length <= 80;
+  return ORGANIZE_WORDS.test(plain) && !NOT_ORGANIZE_WORDS.test(plain) && !/[?？]/.test(plain) && plain.length <= 80;
 }
 
 /** 口座の記号（A1・A2…。名前のかわり）。返す形: Map（口座の id → 記号） */
