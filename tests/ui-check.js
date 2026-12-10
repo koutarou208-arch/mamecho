@@ -264,7 +264,27 @@ function openScreenInPage(target) {
     appState.profile.projections[periodKey(previous)] = { made: range.start, at: 0, endDate: range.last, amount: assetBreakdownOn(range.last).net - 12345678 };
     appState.period = previous;
   }
-  if (mode === 'overlap') {
+  // Claude 版のふり（「整理の結果」と、数字の点検の「Claude に整理してもらう」を出す）。ほかの画面は Claude なし
+  sampleFeature = mode === 'organize'
+    ? Object.assign(async () => ({ text: 'テストの答え', truncated: false }), { json: async () => ({ message: '', actions: [] }), limits: async () => ({}) })
+    : null;
+  if (mode === 'organize') {
+    // 長い名前と長い理由で「整理の結果」を作る（はみ出しを確かめる。中身は本物の記録と合わないので、元に戻しても何も変わらない）
+    const [first, second] = allTransactions;
+    appState.profile.organize = null;
+    if (first && second) {
+      const longName = 'とても長いお店の名前のテストとても長いお店の名前のテスト';
+      appState.profile.organize = {
+        at: todayText(), request: '家計簿を整理して', rejected: 3, undone: false, codes: {},
+        changes: [
+          { kind: 'delete', id: first.id, before: { ...first, description: longName, amount: 98765432 }, after: null, why: '取り込んだ明細と二重になっていたので、手入力の方を消しました' },
+          { kind: 'edit', id: second.id, before: { ...second, type: 'expense', category: 'other', sub: '未分類', description: longName },
+            after: { ...second, type: 'expense', category: 'food', sub: 'その他食費', description: longName, memo: '移したメモ' }, why: '同じお店はいつも食費' },
+        ],
+      };
+    }
+  }
+  if (mode === 'overlap' || mode === 'organize') {
     // 「仮」と明細の二重を起こす（ホームの知らせと、入出金の「明細と二重」の札を出す）。大きな金額で、はみ出しも確かめる
     const card = appState.profile.accounts.find((account) => account.kind === 'card');
     if (card && !allTransactions.some((item) => item.id === 'ui-overlap-buy2')) {
@@ -286,7 +306,7 @@ function openScreenInPage(target) {
       button.click();
     }
   }
-  if (mode === 'check') {
+  if (mode === 'check' || (mode === 'organize' && name === 'settings')) {
     isNumberCheckOpen = true;
     renderApp();
   }
@@ -397,7 +417,7 @@ async function main() {
   const { chromium } = loadPlaywright();
   const browser = await launchBrowser(chromium);
   const problems = [];
-  const screens = ['home', 'home:change', 'home:past', 'home:overlap', 'transactions', 'transactions:search', 'transactions:overlap', 'report', 'report:income', 'budget', 'budget:edit', 'cards', 'accounts', 'takehome', 'settings', 'settings:check'];
+  const screens = ['home', 'home:change', 'home:past', 'home:overlap', 'transactions', 'transactions:search', 'transactions:overlap', 'report', 'report:income', 'budget', 'budget:edit', 'cards', 'accounts', 'takehome', 'settings', 'settings:check', 'report:organize', 'settings:organize'];
   const dialogs = ['入出金（新しく）', '入出金（編集）', '口座（新しく）', 'カード（新しく）', 'カード（設定）', '通帳', 'CSV取り込み', 'PDF取り込み', 'PDF取り込み（仮を消す）', 'ロック', 'Claude 用のまとめ'];
   let checkedViews = 0;
   let pressedButtons = 0;

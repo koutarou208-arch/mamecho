@@ -1565,6 +1565,200 @@ appState.monthly = savedForExport.monthly;
 allTransactions = [];
 accountById = {};
 
+section('Claude が整理する（「整理して」: 名前を渡さない・決まりに合う直しだけ・元に戻せる）');
+const savedForOrganize = { profile: appState.profile, monthly: appState.monthly };
+const organizeBank = { id: 'or-bank', name: 'ヒミツ銀行 ないしょ支店', kind: 'bank', opening: 100000, openDate: '2026-10-01' };
+const organizeCard = { id: 'or-card', name: 'わたしのエポス', kind: 'card', opening: 0, openDate: '2026-10-01', card: { company: 'epos', cycleIndex: 0, payFrom: 'or-bank' } };
+
+/** 整理のテスト用の家計簿（手入力と取り込みの二重・別の取り込みの二重・銀行の支出に入った引き落とし・マイナス・仮と明細の二重） */
+function installOrganizeLedgerForTest() {
+  appState.profile = { settings: { startDay: 1 }, accounts: [organizeBank, organizeCard], budgets: {}, rules: [], recurring: [], chat: [], organize: null };
+  appState.monthly = {};
+  const onCard = { account: 'or-card', type: 'expense', include: true, memo: '' };
+  for (const record of [
+    { ...onCard, id: 'o1', date: '2026-11-03', amount: 1200, category: 'food', sub: '外食', description: 'ひみつのカフェ', memo: 'だれにも言わないメモ', createdAt: 1 },
+    { ...onCard, id: 'o2', date: '2026-11-03', amount: 1200, category: 'other', sub: '未分類', description: 'ﾋﾐﾂﾉｶﾌｪ ｼﾌﾞﾔ', importId: 'imp-a', createdAt: 10 },
+    { ...onCard, id: 'o3', date: '2026-11-04', amount: 800, category: 'other', sub: '未分類', description: 'ひみつのカフェ', importId: 'imp-a', createdAt: 11 },
+    { ...onCard, id: 'o4', date: '2026-11-04', amount: 800, category: 'other', sub: '未分類', description: 'ひみつのカフェ', importId: 'imp-a', createdAt: 12 },
+    { ...onCard, id: 'o5', date: '2026-11-04', amount: 800, category: 'other', sub: '未分類', description: 'ひみつのカフェ', importId: 'imp-b', createdAt: 20 },
+    { id: 'o6', date: '2026-12-28', type: 'expense', amount: 43000, account: 'or-bank', category: 'other', sub: '未分類', description: 'わたしのエポス 引き落とし', memo: '', include: true, createdAt: 30 },
+    { id: 'o7', date: '2026-11-25', type: 'income', amount: 300000, account: 'or-bank', category: 'salary', sub: '給与', description: '給与 ひみつ商事', memo: '', include: true, createdAt: 31 },
+    { ...onCard, id: 'o8', date: '2026-11-10', amount: -500, category: 'food', sub: '外食', description: 'ひみつのカフェ 返品', createdAt: 32 },
+    { id: 'o9', date: '2026-11-01', type: 'adjust', amount: 100, account: 'or-bank', description: '残高修正', memo: '', include: true, createdAt: 33 },
+    { ...manualBillRecord(organizeCard, '2026-12', 40000, null), id: 'o10', createdAt: 34 },
+  ]) {
+    placeTransaction(appState.monthly, record);
+  }
+  rebuildIndexes();
+}
+
+/** 家計簿の全部の記録を、並び順によらない1つの文にする（元に戻ったかを比べる） */
+function organizeLedgerTextForTest() {
+  const lines = [];
+  for (const month of Object.keys(appState.monthly)) {
+    for (const record of appState.monthly[month]) {
+      lines.push(month + ' ' + JSON.stringify(record));
+    }
+  }
+  return lines.sort().join('\n');
+}
+
+/** 記録の id から、Claude に送った番号（r1 など） */
+function organizeRefForTest(request, id) {
+  for (const [ref, recordId] of request.refs) {
+    if (recordId === id) {
+      return ref;
+    }
+  }
+  return '';
+}
+
+installOrganizeLedgerForTest();
+const organizeOriginalForTest = organizeLedgerTextForTest();
+const plainRequestForTest = buildOrganizeRequest('2026-12-30', '家計簿を整理して');
+const plainPromptForTest = plainRequestForTest.prompt;
+const R = (id) => organizeRefForTest(plainRequestForTest, id);
+const lineOfForTest = (id) => plainPromptForTest.split('\n').find((line) => line.startsWith(R(id) + '|')) || '';
+check('整理: Claude に送る文に、口座の名前・お店の名前・メモが入らない',
+  !/ヒミツ銀行|ないしょ|わたしのエポス|ひみつのカフェ|ヒミツノカフェ|ﾋﾐﾂ|だれにも言わない|ひみつ商事/.test(plainPromptForTest));
+same('整理: 記録は全部、1行に1件（番号つき）', (plainPromptForTest.match(/^r\d+\|/gm) || []).length, 10);
+same('整理: 番号から記録の id がわかる', plainRequestForTest.refs.size + ' ' + plainRequestForTest.codes.get('A2'), '10 or-card');
+check('整理: 同じお店は同じ記号', lineOfForTest('o1').split('|')[6] === lineOfForTest('o3').split('|')[6] && /^店[0-9a-z]{6}$/.test(lineOfForTest('o1').split('|')[6]) &&
+  lineOfForTest('o1').split('|')[6] !== lineOfForTest('o2').split('|')[6]);
+check('整理: 取り込みの番号（なしは手入力）', lineOfForTest('o2').split('|')[7].startsWith('取込1') && lineOfForTest('o5').split('|')[7].startsWith('取込2') && lineOfForTest('o1').split('|')[7] === '');
+same('整理: 未分類の記録には、アプリの自動分類をそえる', lineOfForTest('o2').split('|')[7], '取込1,自動:food/カフェ');
+check('整理: カードは会社の名前・締め日・引き落とし口座を渡す', /A2 .*（エポスカード） 27日締め・翌月27日払い 引き落とし口座A1/.test(plainPromptForTest));
+check('整理: 候補「仮と明細が両方」', plainPromptForTest.includes('・仮と明細が両方: ' + R('o10') + '（A2 2026-12払いの仮 40000円）'));
+check('整理: 候補「銀行の支出に入ったカードの引き落とし」', plainPromptForTest.includes('カードの引き落としが「支出」で入っていませんか: ' + R('o6')));
+check('整理: 候補「まったく同じ記録」（別の取り込みがまざるとき）', plainPromptForTest.includes('・まったく同じ記録: ' + [R('o3'), R('o4'), R('o5')].join(' = ')));
+check('整理: 候補「手入力と取り込みが同じかも」', plainPromptForTest.includes('・手入力と取り込みが同じかも: ' + R('o1') + '（手入力）と ' + R('o2') + '（取り込み）（同じ日）'));
+check('整理: 候補「マイナスの金額」', plainPromptForTest.includes('金額がマイナスの記録があります: ' + R('o8')));
+check('整理: カードの請求（支払日・合計・記録したか）', plainPromptForTest.includes('A2 2026-12-27払い（2026-12請求） '));
+check('整理: 「整理して」だけなら、利用者のことばの欄は出さない', !plainPromptForTest.includes('■ 利用者のことば'));
+const mentionRequestForTest = buildOrganizeRequest('2026-12-30', 'ひみつのカフェは食費にして');
+check('整理: 利用者のことばに出てくるお店は、記号で教える', mentionRequestForTest.prompt.includes('■ 利用者のことば: 「ひみつのカフェは食費にして」') &&
+  mentionRequestForTest.prompt.includes('「ひみつのカフェ」をふくむお店: 店' + shortFingerprint(normalizeText('ひみつのカフェ'))));
+check('整理: ことばに出てこない名前は、ことばを足しても入らない', !/ヒミツ銀行|わたしのエポス|ひみつ商事|ﾋﾐﾂ|だれにも言わない/.test(mentionRequestForTest.prompt));
+same('整理のお願いか: 「整理して」「二重を消して」は整理、質問やまとめは会話',
+  ['整理して', '家計簿を整理して', '二重になってるのを消して', '整理ってどうやるの？', '12月の収支をまとめて。良かった点・気になる点・来月できることを教えて。', 'むりなく節約するなら、どこから手をつけるといい？'].map(isOrganizeRequest).join(','),
+  'true,true,true,false,false,false');
+
+// Claude の答え（決まりに合うものと、合わないもの）
+const organizeAnswerForTest = {
+  message: '・A2 の店abcdef（r3）を直しました',
+  actions: [
+    { do: 'merge', ref: R('o1'), into: R('o2'), why: '取り込みと二重' },
+    { do: 'delete', ref: R('o5'), why: '<b>別の取り込み</b>' },
+    { do: 'edit', ref: R('o6'), type: 'transfer', to: 'A2', why: 'カードの引き落とし' },
+    { do: 'edit', ref: R('o8'), type: 'income', amount: 500, category: 'otherIn', sub: 'その他入金', why: '返品' },
+    { do: 'delete', ref: R('o10'), why: '明細が届いた' },
+    { do: 'edit', ref: R('o3'), category: 'food', sub: 'カフェ', why: '同じお店' },
+    // ここから下は、決まりに合わないので直さない
+    { do: 'delete', ref: 'r999' },
+    { do: 'delete', ref: R('o1') },
+    { do: 'delete', ref: R('o9') },
+    { do: 'edit', ref: R('o7'), amount: 999999 },
+    { do: 'edit', ref: R('o7'), category: 'food' },
+    { do: 'edit', ref: R('o4'), type: 'transfer', to: 'A9' },
+    { do: 'edit', ref: R('o4'), type: 'transfer', to: 'A2' },
+    { do: 'edit', ref: R('o4'), category: 'other', sub: 'カード引き落とし（仮）' },
+    { do: 'merge', ref: R('o4'), into: R('o7') },
+    { do: 'explode', ref: R('o4') },
+    'こわれた答え',
+  ],
+};
+const organizePlanForTest = planOrganizeActions(organizeAnswerForTest, plainRequestForTest, appState.monthly);
+same('整理: 決まりに合う直しだけ行う（まとめる・消す・振替・返金・カテゴリ）', organizePlanForTest.plans.map((plan) => plan.kind + ':' + plan.id).join(','),
+  'delete:o1,edit:o2,delete:o5,edit:o6,edit:o8,delete:o10,edit:o3');
+same('整理: 決まりに合わない直しは、理由をつけてはじく', organizePlanForTest.rejected.map((item) => item.reason).join(' / '),
+  'ない番号 / 同じ記録を2回直そうとした / 残高修正にはさわらない / 金額は変えられない / カテゴリが種類と合わない / 振替先の口座がない / 振替先が同じ口座 / 「仮」の中項目は使えない / 口座・種類・金額がちがう / 知らない直し方 / 形がちがう');
+check('整理: アプリが作った記録（仮）は書きかえない', planOrganizeActions({ actions: [{ do: 'edit', ref: R('o10'), category: 'food' }] }, plainRequestForTest, appState.monthly).rejected[0].reason === 'アプリが作った記録は消すだけ');
+check('整理: 1回で直す数には上限がある', planOrganizeActions({ actions: Array.from({ length: ORGANIZE_MAX_ACTIONS + 5 }, () => ({ do: 'delete', ref: R('o4') })) }, plainRequestForTest, appState.monthly).plans.length === 1);
+
+const organizeResultForTest = runOrganizeAnswer(organizeAnswerForTest, plainRequestForTest, '家計簿を整理して', '2026-12-30');
+const o2AfterForTest = findRecordIn(appState.monthly, 'o2');
+const o6AfterForTest = findRecordIn(appState.monthly, 'o6');
+check('整理: 手入力を消して、カテゴリとメモを取り込み側に移す', !findRecordIn(appState.monthly, 'o1') && o2AfterForTest.category === 'food' && o2AfterForTest.sub === '外食' && o2AfterForTest.memo === 'だれにも言わないメモ');
+check('整理: 二重と仮を消す', !findRecordIn(appState.monthly, 'o5') && !findRecordIn(appState.monthly, 'o10') && findRecordIn(appState.monthly, 'o4'));
+check('整理: 銀行の支出を、カードへの振替にする（カテゴリはなくなる）', o6AfterForTest.type === 'transfer' && o6AfterForTest.toAccount === 'or-card' && o6AfterForTest.category === undefined);
+same('整理: 振替にした引き落としは、近い支払日の請求の分になる（カード画面で記録済み）', o6AfterForTest.billMonth + ' ' + buildCardBills(organizeCard).find((bill) => bill.month === '2026-12').paid, '2026-12 true');
+check('整理: マイナスの支出は、プラスの収入（返金）にする', findRecordIn(appState.monthly, 'o8').type === 'income' && findRecordIn(appState.monthly, 'o8').amount === 500);
+same('整理: 元に戻すための記録を残す', appState.profile.organize.changes.length + ' ' + appState.profile.organize.undone + ' ' + appState.profile.organize.codes.A1, '7 false or-bank');
+same('整理: 会話に出す文（記号と名前を入れない）', organizeResultForTest.reply,
+  '・カード1（エポスカード） のお店（記録）を直しました\n→ 消した 3件・直した 4件（下の「整理の結果」で見られます。「元に戻す」で戻せます）\n（11件は、アプリの決まりに合わないので直しませんでした）');
+check('整理: 直したあとは、数字の点検の「仮と明細」「銀行の引き落とし」「マイナス」が消える',
+  !findNumberProblems('2026-12-30').problems.some((problem) => ['manual-and-detail', 'payment-as-bank-expense', 'minus-amount'].includes(problem.kind)));
+const o6ChangeForTest = appState.profile.organize.changes.find((change) => change.id === 'o6');
+same('整理の結果: この端末の画面には、名前で何を直したかを出す', organizeChangeText(o6ChangeForTest, appState.profile.organize.codes),
+  '直した: 12/28 わたしのエポス 引き落とし ¥43,000（支出 → 振替（ヒミツ銀行 ないしょ支店 → わたしのエポス）） ― カードの引き落とし');
+same('整理の結果: まとめた記録は、カテゴリとメモの変化', organizeChangeText(appState.profile.organize.changes.find((change) => change.id === 'o2'), {}),
+  '直した: 11/3 ﾋﾐﾂﾉｶﾌｪ ｼﾌﾞﾔ ¥1,200（その他・未分類 → 食費・外食・メモを移した） ― 取り込みと二重');
+const organizeHtmlForTest = organizeResultHtml();
+check('整理の結果: 「元に戻す」と「閉じる」があり、Claude の文は文字として出す', organizeHtmlForTest.includes('data-action="organize-undo"') && organizeHtmlForTest.includes('data-action="organize-close"') &&
+  organizeHtmlForTest.includes('消した 3件・直した 4件') && !organizeHtmlForTest.includes('<b>') && organizeHtmlForTest.includes('&lt;b&gt;'));
+
+// 整理のあとで、利用者が o3 を自分で直した → 元に戻すとき、o3 はそのままにする
+placeTransaction(appState.monthly, { ...findRecordIn(appState.monthly, 'o3'), memo: 'あとで書いたメモ' });
+const organizeUndoForTest = undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
+same('元に戻す: 戻した数と、そのあと変えたので戻さなかった数', organizeUndoForTest.restored + '/' + organizeUndoForTest.skipped, '6/1');
+check('元に戻す: 消した記録が戻る（まとめた手入力・二重・仮）', ['o1', 'o5', 'o10'].every((id) => findRecordIn(appState.monthly, id)));
+check('元に戻す: 書きかえた記録は前の形（振替 → 支出、カテゴリも）', findRecordIn(appState.monthly, 'o6').type === 'expense' && findRecordIn(appState.monthly, 'o6').category === 'other' &&
+  findRecordIn(appState.monthly, 'o2').memo === '');
+same('元に戻す: そのあと自分で直した記録は、そのまま', findRecordIn(appState.monthly, 'o3').memo, 'あとで書いたメモ');
+
+// 整理のあと何も変えていなければ、まったく同じに戻る
+installOrganizeLedgerForTest();
+runOrganizeAnswer(organizeAnswerForTest, buildOrganizeRequest('2026-12-30', '整理して'), '整理して', '2026-12-30');
+check('元に戻す: 整理したあと何も変えていなければ、まったく同じに戻る', organizeLedgerTextForTest() !== organizeOriginalForTest &&
+  undoOrganizeChanges(appState.monthly, appState.profile.organize.changes).skipped === 0 && organizeLedgerTextForTest() === organizeOriginalForTest);
+
+// Claude に送ったあとで変わった記録は直さない
+installOrganizeLedgerForTest();
+const staleRequestForTest = buildOrganizeRequest('2026-12-30', '整理して');
+placeTransaction(appState.monthly, { ...findRecordIn(appState.monthly, 'o5'), memo: '送ったあとに書いたメモ' });
+rebuildIndexes();
+same('整理: Claude に送ったあとに変わった記録は、直さない',
+  planOrganizeActions({ actions: [{ do: 'delete', ref: organizeRefForTest(staleRequestForTest, 'o5') }] }, staleRequestForTest, appState.monthly).rejected.map((item) => item.reason).join(),
+  'Claude に送ったあとに変わった記録');
+
+// 直すものがないとき: 前の「元に戻す」は残す
+installOrganizeLedgerForTest();
+appState.profile.organize = { at: '2026-12-01', request: '整理して', changes: [{ kind: 'delete', id: 'x', before: {}, after: null, why: '' }], rejected: 0, codes: {}, undone: false };
+const nothingResultForTest = runOrganizeAnswer({ message: '・問題は見つかりませんでした', actions: [] }, buildOrganizeRequest('2026-12-30', '整理して'), '整理して', '2026-12-30');
+check('整理: 直すものがなければ「直したものはありません」。前の整理の「元に戻す」は残す', nothingResultForTest.reply === '・問題は見つかりませんでした\n→ 直したものはありません' && appState.profile.organize.at === '2026-12-01');
+
+// 前の版の不具合で入った「同じ id の写し」: Claude には1つだけ渡し、整理のときに1つにする（元に戻せる）
+installOrganizeLedgerForTest();
+appState.monthly['2026-10'] = [{ ...findRecordIn(appState.monthly, 'o3') }];
+rebuildIndexes();
+const copyRequestForTest = buildOrganizeRequest('2026-12-30', '整理して');
+same('整理: 同じ id の写しは、1つだけ渡す', copyRequestForTest.refs.size, 10);
+const copyResultForTest = runOrganizeAnswer({ message: '', actions: [] }, copyRequestForTest, '整理して', '2026-12-30');
+same('整理: 同じ id の写しは、Claude の答えがなくても1つにする', duplicateRecordGroups(appState.monthly).length + ' ' + copyResultForTest.changes.map((change) => change.kind).join(), '0 copy');
+undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
+same('元に戻す: 写しも戻る', duplicateRecordGroups(appState.monthly).length, 1);
+
+// 記録がとても多いとき: 新しい月から、Claude に送れる大きさまで（月の途中では切らない）
+appState.monthly = {};
+for (let number = 0; number < 6000; number++) {
+  const record = { id: 'big' + number, date: addDays('2025-01-01', number % 700), type: 'expense', amount: 1000 + number, account: 'or-card', category: 'food', sub: '外食',
+    description: 'おみせ' + (number % 300), memo: '', include: true, createdAt: number };
+  const month = monthOfDate(record.date);
+  appState.monthly[month] = appState.monthly[month] || [];
+  appState.monthly[month].push(record);
+}
+rebuildIndexes();
+const bigRequestForTest = buildOrganizeRequest('2026-12-30', '整理して');
+check('整理: 記録が多いときは、新しい月から送れる大きさまで', bigRequestForTest.count > 1000 && bigRequestForTest.count < 6000 && utf8Size(bigRequestForTest.prompt) < 240000 &&
+  allTransactions.filter((record) => record.date >= bigRequestForTest.from).length === bigRequestForTest.count);
+check('整理: 月の途中では切らない', allTransactions.filter((record) => monthOfDate(record.date) === monthOfDate(bigRequestForTest.from) && record.date < bigRequestForTest.from).length === 0 &&
+  bigRequestForTest.prompt.includes('（これより前の ' + (6000 - bigRequestForTest.count) + '件は入っていない）'));
+
+appState.profile = savedForOrganize.profile;
+appState.monthly = savedForOrganize.monthly;
+allTransactions = [];
+accountById = {};
+
 section('Claude と話す: Claude に渡すデータ');
 const aiCard = { id: 'card1', name: 'ヒミツのカード', kind: 'card', opening: 0, openDate: '2026-01-01', card: { company: 'jcb', cycleIndex: 0 } };
 const aiBank = { id: 'bank1', name: 'ヒミツ銀行', kind: 'bank', opening: 0, openDate: '2026-01-01' };

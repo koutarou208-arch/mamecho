@@ -81,6 +81,7 @@ function createEmptyProfile() {
     recurring: [],        // 毎月自動で記録する固定費（家賃など）
     chat: [],             // 「Claude と話す」の会話（18-ai-features.js。最大30件）
     projections: {},      // 月末の総資産の見込み（月ごと。05 の recordMonthProjection。月が終わったら実際とくらべる）
+    organize: null,       // Claude が最後に整理した記録（直す前の形。「元に戻す」に使う。18b-ai-organize.js）
   };
 }
 
@@ -103,6 +104,7 @@ function normalizeProfile(raw) {
     recurring: Array.isArray(profile.recurring) ? profile.recurring : [],
     chat: Array.isArray(profile.chat) ? profile.chat : [],
     projections: profile.projections && typeof profile.projections === 'object' && !Array.isArray(profile.projections) ? profile.projections : {},
+    organize: profile.organize && typeof profile.organize === 'object' && Array.isArray(profile.organize.changes) ? profile.organize : null,
   };
 }
 
@@ -763,8 +765,10 @@ function duplicateRecordGroups(monthly) {
 /**
  * 同じ id の記録を1つだけ残して、ほかを取りのぞく（monthly を直接変える）。
  * 残すのは、日付の月の箱に入っているもの（なければ最初に見つけたもの）。変えた月のリストを返す。
+ *   removedCopies … 取りのぞいた写しを書き出す入れ物（省略できる）。[{ month: 入っていた月の箱, transaction }] の形で足す
+ *                   （Claude の整理で「元に戻す」ができるように。18b）
  */
-function removeDuplicateCopies(monthly) {
+function removeDuplicateCopies(monthly, removedCopies) {
   const removePositions = new Set(); // 取りのぞく場所（"月#位置"）
   for (const group of duplicateRecordGroups(monthly)) {
     let keeper = group.copies[0];
@@ -783,7 +787,16 @@ function removeDuplicateCopies(monthly) {
   const changedMonths = new Set();
   for (const month of Object.keys(monthly)) {
     const list = monthly[month];
-    const kept = list.filter((item, index) => !removePositions.has(month + '#' + index));
+    const kept = [];
+    for (let index = 0; index < list.length; index++) {
+      if (removePositions.has(month + '#' + index)) {
+        if (removedCopies) {
+          removedCopies.push({ month: month, transaction: list[index] });
+        }
+      } else {
+        kept.push(list[index]);
+      }
+    }
     if (kept.length !== list.length) {
       monthly[month] = kept;
       changedMonths.add(month);

@@ -524,6 +524,51 @@ function makeRandomLedgerForTest(random, index) {
   return { accounts: accounts, records: records, startDay: random.int(1, 28) };
 }
 
+/**
+ * Claude の「整理して」の答えを、乱数で作る（ふつうの直し方と、でたらめなもの・こわれたものをまぜる）。
+ * アプリがどんな答えでも、決まりに合うものだけを行うことを確かめるため。
+ */
+function makeRandomOrganizeAnswerForTest(random, request) {
+  const refs = [...request.refs.keys()];
+  const codes = [...request.codes.keys()];
+  const categoryIds = Object.keys(CATEGORY_BY_ID).concat(['nope']);
+  const actions = [];
+  const count = random.int(0, 12);
+  for (let number = 0; number < count; number++) {
+    const ref = refs.length > 0 && random.chance(0.9) ? random.pick(refs) : 'r' + random.int(0, 9999);
+    const kind = random.pick(['delete', 'merge', 'edit', 'edit', 'edit', 'oops']);
+    const action = { do: kind, ref: ref, why: random.pick(['二重', '店abc123 と同じ', 'A1 へ', '']) };
+    if (kind === 'merge') {
+      action.into = refs.length > 0 ? random.pick(refs) : 'r1';
+    }
+    if (kind === 'edit') {
+      if (random.chance(0.4)) {
+        action.type = random.pick(['expense', 'income', 'transfer', 'adjust', 'bogus']);
+      }
+      if (random.chance(0.3)) {
+        action.to = codes.length > 0 && random.chance(0.8) ? random.pick(codes) : 'A99';
+      }
+      if (random.chance(0.3)) {
+        action.amount = random.pick([random.int(-5000, 300000), 0, 1.5, '100']);
+      }
+      if (random.chance(0.5)) {
+        action.category = random.pick(categoryIds);
+        if (CATEGORY_BY_ID[action.category] && random.chance(0.7)) {
+          action.sub = random.pick(CATEGORY_BY_ID[action.category].subs.concat(['ちがう中項目']));
+        }
+      }
+      if (random.chance(0.2)) {
+        action.include = random.chance(0.5);
+      }
+    }
+    actions.push(action);
+  }
+  if (random.chance(0.1)) {
+    actions.push(null, 'こわれた', 42);
+  }
+  return random.chance(0.05) ? actions : { message: '・整理しました A1 店abc123 r5', actions: actions };
+}
+
 function runLedgerPatternTests() {
   section('全パターン: まぜこぜの家計簿（乱数で300通り。毎回同じ乱数）');
   const saved = saveGlobalsForTest();
@@ -547,6 +592,7 @@ function runLedgerPatternTests() {
   const faults = startRule('家計簿: わざとまちがいを入れると、数字の点検が必ず見つける');
   const summary = startRule('家計簿: Claude 用のまとめに、口座の名前・メモが入らず、カードの合計が合う');
   const checkExport = startRule('家計簿: Claude に見せる点検データに、口座の名前・メモ・お店の名前が入らず、記録の数と金額の合計は家計簿と同じ');
+  const organizeRule = startRule('家計簿: Claude の整理に名前・メモ・お店の名前が入らず、でたらめな答えでも記録はこわれず、元に戻すとまったく同じ');
   const backup = startRule('家計簿: バックアップの文字にして戻すと、まったく同じ');
   const csv = startRule('家計簿: CSV に書き出して取り込むと、同じ日付・金額・内容・メモになる');
   const csvTwice = startRule('家計簿: 同じ CSV をもう一度取り込んでも、1件も増えない');
@@ -786,6 +832,45 @@ function runLedgerPatternTests() {
       !exportText.includes('undefined') && !exportText.includes('NaN'),
       () => label + ' もれた: ' + exportLeaks.slice(0, 5).join(', ') + ' / 件数 ' + checkExported.records.length + '/' + allTransactions.length + ' / 合計 ' + exportedTotal + '/' + ledgerTotal);
 
+    // Claude の整理: 名前が入らない・どんな答え（でたらめもふくむ）でも記録の形はこわれない・元に戻すとまったく同じ
+    const organizeRequest = buildOrganizeRequest(today, '整理して');
+    const organizeRecordLines = organizeRequest.prompt.split('\n').filter((line) => /^r\d+\|/.test(line));
+    const organizeLeaks = ledger.accounts.filter((account) => organizeRequest.prompt.includes(account.name)).map((account) => account.name)
+      .concat(ledger.records.filter((record) => record.memo && organizeRequest.prompt.includes(record.memo)).map((record) => record.memo))
+      .concat(organizeRecordLines.filter((line) => !/^(-|店[0-9a-z]{6}|仮\(\d{4}-\d{2}払い\)|カード引落\(\d{4}-\d{2}請求\)|カード手数料\(\d{4}-\d{2}請求\))$/.test(line.split('|')[6])));
+    const organizeBefore = organizeLedgerTextForTest();
+    const organizeRecordCount = allTransactions.length;
+    const hadMismatch = findNumberProblems(today).problems.some((problem) => problem.kind === 'calc-mismatch');
+    const organizeAnswer = makeRandomOrganizeAnswerForTest(makeTestRandom(4242 + index), organizeRequest);
+    const organized = runOrganizeAnswer(organizeAnswer, organizeRequest, '整理して', today);
+    const organizeProblems = [];
+    for (const record of allTransactions) {
+      if (recordShapeProblem(record) !== '' || (record.type === 'transfer' && record.toAccount === record.account)) {
+        organizeProblems.push('こわれた記録 ' + record.id);
+      }
+    }
+    for (const change of organized.changes) {
+      if (change.kind === 'edit' && (change.after.date !== change.before.date || change.after.account !== change.before.account ||
+        Math.abs(change.after.amount) !== Math.abs(change.before.amount) || isAppMadeRecord(change.before))) {
+        organizeProblems.push('変えてはいけないところを変えた ' + change.id);
+      }
+    }
+    if (!hadMismatch && findNumberProblems(today).problems.some((problem) => problem.kind === 'calc-mismatch')) {
+      organizeProblems.push('整理したら計算が合わなくなった');
+    }
+    if (organized.changes.filter((change) => change.kind !== 'copy').length > ORGANIZE_MAX_ACTIONS * 2 || /店[0-9a-z]{6}|\br\d+\b/.test(organized.reply)) {
+      organizeProblems.push('直した数か会話の文がおかしい');
+    }
+    if (organized.changes.length > 0) {
+      undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
+    }
+    if (organizeLedgerTextForTest() !== organizeBefore) {
+      organizeProblems.push('元に戻すと同じにならない');
+    }
+    recordRule(organizeRule, organizeLeaks.length === 0 && organizeRecordLines.length === organizeRecordCount && organizeProblems.length === 0,
+      () => label + ' もれた: ' + organizeLeaks.slice(0, 3).join(', ') + ' / 行 ' + organizeRecordLines.length + '/' + organizeRecordCount + ' / ' + organizeProblems.slice(0, 3).join(', '));
+    installLedgerForTest(ledger); // あとのテストのために、家計簿を入れ直す
+
     // バックアップの行き帰り
     const backupData = { app: 'mamecho', version: 1, exportedAt: '2026-10-28T00:00:00.000Z', profile: appState.profile, monthly: appState.monthly };
     const restored = parseBackupText(backupToText(backupData));
@@ -838,6 +923,20 @@ function runLedgerPatternTests() {
       for (const [kind, extra] of injections) {
         installLedgerForTest({ ...ledger, records: ledger.records.concat([extra]) });
         recordRule(faults, findNumberProblems(today).problems.some((problem) => problem.kind === kind), () => label + ' ' + kind + ' を見つけられない');
+        // こわれた記録があっても、Claude の整理は止まらない（でたらめな答えでも、元に戻すとまったく同じ）
+        let organizeOk = true;
+        try {
+          const brokenBefore = organizeLedgerTextForTest();
+          const brokenRequest = buildOrganizeRequest(today, '整理して');
+          runOrganizeAnswer(makeRandomOrganizeAnswerForTest(makeTestRandom(99 + index), brokenRequest), brokenRequest, '整理して', today);
+          if (appState.profile.organize) {
+            undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
+          }
+          organizeOk = organizeLedgerTextForTest() === brokenBefore;
+        } catch (error) {
+          organizeOk = false;
+        }
+        recordRule(organizeRule, organizeOk, () => label + ' ' + kind + ' の記録があると、整理でエラーか、元に戻らない');
       }
       if (someRecord) {
         installLedgerForTest(ledger);
@@ -853,7 +952,7 @@ function runLedgerPatternTests() {
       }
     }
   }
-  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, checkExport, backup, csv, csvTwice]) {
+  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, checkExport, organizeRule, backup, csv, csvTwice]) {
     finishRule(rule);
   }
   restoreGlobalsForTest(saved);

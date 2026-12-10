@@ -15,6 +15,8 @@
               「数字の点検」で見つかったことの見出し（名前・金額・内容は入れない）
               お店ごとの合計（お店の名前と金額）は、Claude が必要なときに問い合わせたときだけ
      渡さない … メモ・口座の名前・1件ずつの明細。カードは「カード1（JCB）」のように会社名だけ
+   【例外】「整理して」のときだけ、記録1件ずつ（日付・金額・カテゴリ。口座とお店は記号）を渡す
+           （2026-12-10 に利用者が選んだ。くわしくは 18b-ai-organize.js の先頭）
    =========================================================== */
 
 let sampleFeature = null;     // Claude に質問する機能（使えないときは null）
@@ -503,7 +505,8 @@ function chatInstructions() {
     '- マークダウンは使わない（# の見出し・表・** の強調は使わない）。箇条書きは「・」で。\n' +
     '- 金額は「12,345円」のように書く。責めない口調で。\n' +
     '- 投資・金融商品・保険の具体的なおすすめはしない。税金や法律は一般的な話にとどめる。\n' +
-    '- numberCheck に何か入っていたら、記録が二重などで数字がずれているかもしれないことを一言そえ、設定の「数字の点検」で確かめるようすすめる。\n' +
+    '- numberCheck に何か入っていたら、記録が二重などで数字がずれているかもしれないことを一言そえ、「整理して」と送ると Claude が直せることを伝える。\n' +
+    '- 記録を直してほしい（二重を消す・カテゴリを直すなど）と言われたら、この会話では直せないので、「整理して」と送ると直せることを伝える。\n' +
     (canUseTools ? '- ほかの月の詳しい数字は get_month、お店ごとの支出は get_store_totals で調べられる。必要なときだけ使う。\n' : '- お店ごとの支出は分からない（聞かれたら、カテゴリの数字で答えられる範囲で答える）。\n') +
     '\n家計簿のデータ（JSON。金額は円）:\n' + JSON.stringify(data);
 }
@@ -572,7 +575,9 @@ function aiChatCardHtml() {
   }
   // Claude 版: 何を渡すかは「？」の中
   html += '<div class="card-head"><h2>Claude と話す</h2>' + tipButtonHtml('tip-claude-chat') +
-    tipTextHtml('tip-claude-chat', 'Claude には集計した数字と、聞かれたときはお店ごとの合計を渡します（メモ・口座の名前は渡しません）。会話は家計簿と一緒に保存されます。見ている人の Claude の利用枠を使います。') + '</div>';
+    tipTextHtml('tip-claude-chat', 'Claude には集計した数字と、聞かれたときはお店ごとの合計を渡します（メモ・口座の名前は渡しません）。' +
+      '「整理して」のときだけ、記録1件ずつ（日付・金額・カテゴリ。口座とお店は記号）を渡し、二重の記録などを確認なしで直します。「元に戻す」で戻せます。' +
+      '会話は家計簿と一緒に保存されます。見ている人の Claude の利用枠を使います。') + '</div>';
 
   const messages = appState.profile.chat || [];
   const running = chatController !== null;
@@ -584,13 +589,15 @@ function aiChatCardHtml() {
     html += chatBubbleHtml(message.role, message.text);
   }
   html += '</div>';
+  html += organizeResultHtml(); // 「整理して」の結果と「元に戻す」（18b）
 
-  // すぐ聞けるボタン
+  // すぐ聞けるボタン（「整理して」は 18b の isOrganizeRequest で、整理のお願いとして受ける）
   const monthName = periodShortTitle(appState.period);
   html += '<div class="row-gap chat-quick">' +
     '<button type="button" class="btn small" data-action="chat-ask" data-text="' + escapeHtml(monthName + 'の収支をまとめて。良かった点・気になる点・来月できることを教えて。') + '"' + (running ? ' disabled' : '') + '>' + monthName + 'のまとめ</button>' +
     '<button type="button" class="btn small" data-action="chat-ask" data-text="' + escapeHtml(monthName + 'は、先月とくらべて何が変わった？') + '"' + (running ? ' disabled' : '') + '>先月とくらべて</button>' +
     '<button type="button" class="btn small" data-action="chat-ask" data-text="' + escapeHtml('むりなく節約するなら、どこから手をつけるといい？') + '"' + (running ? ' disabled' : '') + '>節約のヒント</button>' +
+    '<button type="button" class="btn small" data-action="chat-ask" data-text="家計簿を整理して"' + (running ? ' disabled' : '') + '>整理して</button>' +
     '</div>';
 
   // 入力欄
@@ -663,6 +670,11 @@ function sendChatFromInput() {
 /** Claude に聞く（入力欄からも、「○月のまとめ」などのボタンからも、ここを通る） */
 async function askClaude(text) {
   if (!sampleFeature || chatController) {
+    return;
+  }
+  // 「整理して」などは、記録を直すお願い（18b-ai-organize.js）
+  if (isOrganizeRequest(text)) {
+    organizeWithClaude(text);
     return;
   }
   const profile = appState.profile;

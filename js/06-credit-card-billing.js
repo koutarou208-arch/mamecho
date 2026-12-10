@@ -1448,36 +1448,7 @@ function findNumberProblems(today) {
   }
 
   // 3. 記録1件ずつの点検（カードへの支払いの入れ方・マイナスの金額）
-  const cardWords = cardPaymentWords();
-  const recordChecks = [
-    {
-      kind: 'payment-as-bank-expense',
-      title: 'カードの引き落としが「支出」で入っていませんか',
-      explain: 'カードで買ったもの（明細や「仮」）と、この引き落としの両方を支出に数えると、二重になります。カードへの支払いは「振替」（銀行 → カード）で入れてください。',
-      matches: (transaction) => looksLikeCardPaymentFromBank(transaction, cardWords),
-    },
-    {
-      kind: 'payment-as-card-expense',
-      title: 'カードへの支払いが、カードの買い物として入っていませんか',
-      explain: 'そのカードの請求が、実際より多く見えます。カードへの支払いなら「振替」（銀行 → カード）にしてください。',
-      matches: (transaction) => transaction.type === 'expense' && !transaction.manualBill && accountById[transaction.account] &&
-        accountById[transaction.account].kind === 'card' && looksLikePaymentText(transaction.description),
-    },
-    {
-      kind: 'payment-as-refund',
-      title: 'カードへの支払いが「返金」として入っていませんか',
-      explain: 'そのカードの請求が、実際より少なく見えます（マイナスになることも）。カードへの支払いなら「振替」（銀行 → カード）にしてください。',
-      matches: (transaction) => transaction.type === 'income' && accountById[transaction.account] &&
-        accountById[transaction.account].kind === 'card' && looksLikePaymentText(transaction.description),
-    },
-    {
-      kind: 'minus-amount',
-      title: '金額がマイナスの記録があります',
-      explain: '支出・収入の金額は、プラスで入れます（返金は「収入」で入れます）。合計がずれる原因になります。',
-      matches: (transaction) => (transaction.type === 'expense' || transaction.type === 'income') && transaction.amount < 0,
-    },
-  ];
-  for (const rule of recordChecks) {
+  for (const rule of numberCheckRecordRules()) {
     const found = allTransactions.filter(rule.matches);
     if (found.length === 0) {
       continue;
@@ -1513,6 +1484,43 @@ function findNumberProblems(today) {
     cards: cardResults,
     verified: { records: allTransactions.length, bills: billsChecked, periods: periodCheck.periods },
   };
+}
+
+/**
+ * 記録1件ずつの点検のきまり（カードへの支払いの入れ方・マイナスの金額）。
+ * 「数字の点検」と、Claude の整理（18b）の両方で使う。
+ * 返す形: [{ kind, title, explain, matches: 記録を受け取って当てはまれば true を返す関数 }]
+ */
+function numberCheckRecordRules() {
+  const cardWords = cardPaymentWords();
+  return [
+    {
+      kind: 'payment-as-bank-expense',
+      title: 'カードの引き落としが「支出」で入っていませんか',
+      explain: 'カードで買ったもの（明細や「仮」）と、この引き落としの両方を支出に数えると、二重になります。カードへの支払いは「振替」（銀行 → カード）で入れてください。',
+      matches: (transaction) => looksLikeCardPaymentFromBank(transaction, cardWords),
+    },
+    {
+      kind: 'payment-as-card-expense',
+      title: 'カードへの支払いが、カードの買い物として入っていませんか',
+      explain: 'そのカードの請求が、実際より多く見えます。カードへの支払いなら「振替」（銀行 → カード）にしてください。',
+      matches: (transaction) => transaction.type === 'expense' && !transaction.manualBill && accountById[transaction.account] &&
+        accountById[transaction.account].kind === 'card' && looksLikePaymentText(transaction.description),
+    },
+    {
+      kind: 'payment-as-refund',
+      title: 'カードへの支払いが「返金」として入っていませんか',
+      explain: 'そのカードの請求が、実際より少なく見えます（マイナスになることも）。カードへの支払いなら「振替」（銀行 → カード）にしてください。',
+      matches: (transaction) => transaction.type === 'income' && accountById[transaction.account] &&
+        accountById[transaction.account].kind === 'card' && looksLikePaymentText(transaction.description),
+    },
+    {
+      kind: 'minus-amount',
+      title: '金額がマイナスの記録があります',
+      explain: '支出・収入の金額は、プラスで入れます（返金は「収入」で入れます）。合計がずれる原因になります。',
+      matches: (transaction) => (transaction.type === 'expense' || transaction.type === 'income') && transaction.amount < 0,
+    },
+  ];
 }
 
 

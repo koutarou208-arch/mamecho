@@ -1357,6 +1357,12 @@ html { -webkit-tap-highlight-color: transparent; }
 .chat-input { display: grid; gap: 8px; }
 .chat-input .btn { justify-self: start; min-width: 120px; }
 .chat-input textarea { font-family: inherit; min-height: 46px; resize: vertical; }
+/* 「整理して」の結果（18b-ai-organize.js）: 直したものの一覧と「元に戻す」 */
+.organize-result { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-2); }
+.organize-head { margin: 0; overflow-wrap: anywhere; }
+.organize-result details.more > summary { margin-top: 6px; }
+.organize-list { margin: 6px 0 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
+.organize-result .row-gap { margin-top: 10px; }
 
 /* -----------------------------------------------------------
    のぞき見防止の目隠し（21-encryption-lock.js の 9.）

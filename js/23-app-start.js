@@ -699,6 +699,10 @@ const ACTIONS = {
   'chat-clear-yes': () => clearChatConfirmed(),
   'go-chat': () => goToChat(),
   'open-claude-summary': () => openClaudeSummary(),
+  // --- Claude が整理する（18b-ai-organize.js）。確認は出さず、あとで「元に戻す」 ---
+  'organize-now': () => organizeFromButton(),
+  'organize-undo': () => undoOrganize(),
+  'organize-close': () => closeOrganizeResult(),
 
   // --- ダイアログ ---
   'close-dialog': (button) => button.closest('dialog').close(),
