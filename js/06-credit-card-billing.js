@@ -1514,3 +1514,180 @@ function findNumberProblems(today) {
     verified: { records: allTransactions.length, bills: billsChecked, periods: periodCheck.periods },
   };
 }
+
+
+/* ===========================================================
+   10. Claude に見せる点検データ（名前・メモ・お店の名前を入れない）
+   -----------------------------------------------------------
+   「二重に数えていないか」などを Claude に調べてもらうために、家計簿の形と数字だけを
+   1つのファイルにします（設定の「数字の点検」から保存。外へ送るのは、利用者が自分でファイルを渡したときだけ）。
+     入れないもの … 口座の名前（「銀行1」「カード1（エポスカード）」に置きかえる）・メモ・お店の名前
+                    （同じお店は同じ記号「店ab12cd」にする。記号から名前はもどせない）
+     入れるもの   … 口座の種類・基準日・最初の残高・カードの締め日と支払日、
+                    記録（日付・種類・金額・カテゴリ・支払い方法・「仮」の印）、数字の点検の結果
+   =========================================================== */
+
+/** 文字の短い指紋（FNV-1a という計算）。同じ文字なら同じ記号になる */
+function shortFingerprint(text) {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index++) {
+    hash = hash ^ text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36).padStart(7, '0').slice(-6);
+}
+
+/** 口座の呼び名（名前のかわり）。例: 銀行1・銀行2・カード1（エポスカード） */
+function accountLabelsForCheck(accounts) {
+  const kindWords = { cash: '現金', bank: '銀行', emoney: '電子マネー', securities: '証券', points: 'ポイント', card: 'カード', loan: 'ローン' };
+  const counts = {};
+  const labels = new Map();
+  for (const account of accounts) {
+    const word = kindWords[account.kind] || '口座';
+    counts[word] = (counts[word] || 0) + 1;
+    let label = word + counts[word];
+    if (account.kind === 'card') {
+      label += '（' + cardSettings(account).company.name + '）';
+    }
+    labels.set(account.id, label);
+  }
+  return labels;
+}
+
+/** 記録の「内容」を、点検データ用にする（アプリが作った文は名前を入れずに書き、ほかは記号にする） */
+function storeTokenForCheck(transaction) {
+  if (transaction.manualBill) {
+    return '支払い予定（仮）' + formatMonthText(transaction.billMonth);
+  }
+  if (transaction.billMonth && transaction.type === 'transfer') {
+    return 'カードの引き落とし（' + formatMonthText(transaction.billMonth) + '請求分）';
+  }
+  if (transaction.billMonth && transaction.paidCard) {
+    return 'カードの手数料（' + formatMonthText(transaction.billMonth) + '請求分）';
+  }
+  const text = normalizeText(transaction.description);
+  return text === '' ? '' : '店' + shortFingerprint(text);
+}
+
+/**
+ * 点検の文の中の、口座の名前とお店の名前を置きかえる道具を作る（長い名前から先に、1回で置きかえる）。
+ * 1文字だけのお店の名前は、ふつうの字とまちがえないように置きかえない（1文字では、だれのお店か分からない）。
+ */
+function makeCheckSanitizer(accounts, labels, transactions) {
+  const replacements = new Map();
+  for (const transaction of transactions) {
+    const description = String(transaction.description || '').trim();
+    if (description.length >= 2) {
+      replacements.set(description, storeTokenForCheck(transaction));
+    }
+  }
+  for (const account of accounts) {
+    const name = String(account.name || '').trim();
+    if (name !== '') {
+      replacements.set(name, labels.get(account.id)); // お店と同じ文字の口座の名前は、口座の呼び名で上書きする
+    }
+  }
+  const names = [...replacements.keys()].sort((a, b) => b.length - a.length);
+  if (names.length === 0) {
+    return (line) => line;
+  }
+  const pattern = new RegExp(names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+  return (line) => String(line).replace(pattern, (found) => replacements.get(found));
+}
+
+/**
+ * Claude に見せる点検データを作る（形は上の説明のとおり）。
+ *   today … 今日の日付（テストでは決めて渡す）
+ */
+function buildCheckExport(today) {
+  const accounts = appState.profile.accounts;
+  const labels = accountLabelsForCheck(accounts);
+  const labelOf = (id) => (id ? labels.get(id) || '消した口座' : '');
+  const sanitize = makeCheckSanitizer(accounts, labels, allTransactions);
+  const byId = new Map(allTransactions.map((transaction) => [transaction.id, transaction]));
+  const recordLine = (transaction) => transaction.date + ' ' + labelOf(transaction.account) + ' ' + (storeTokenForCheck(transaction) || '（内容なし）') + ' ' + formatYen(transaction.amount);
+  const check = findNumberProblems(today);
+
+  const data = {
+    about: 'まめ帳の点検データ（口座の名前・メモ・お店の名前は入っていません。お店は記号です）',
+    version: typeof APP_VERSION !== 'undefined' ? APP_VERSION : '',
+    createdAt: today,
+    startDay: getStartDay(),
+    accounts: accounts.map((account) => {
+      const item = { label: labelOf(account.id), kind: account.kind, openDate: account.openDate, opening: Number(account.opening) || 0 };
+      if (account.kind === 'card') {
+        const settings = cardSettings(account);
+        item.card = {
+          company: settings.company.name, cycle: describeCycle(settings), payFrom: labelOf(settings.payFrom),
+          limit: settings.limit, revolvingMonthly: settings.revolvingMonthly, autoRevolving: settings.autoRevolving,
+        };
+      }
+      return item;
+    }),
+    check: {
+      verified: check.verified,
+      problems: check.problems.map((problem) => ({
+        kind: problem.kind,
+        title: problem.title,
+        // 記録がわかる点検は、記録から書き直す（お店は記号）。ほかは、文の中の名前を置きかえる
+        lines: problem.recordIds.length > 0
+          ? problem.recordIds.map((id) => byId.get(id)).filter(Boolean).map(recordLine)
+          : problem.lines.map(sanitize),
+      })),
+      cards: check.cards.map((card) => ({ card: labelOf(card.account.id), total: card.total, rows: card.rows })),
+    },
+    records: allTransactions.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((transaction) => {
+      const record = { date: transaction.date, type: transaction.type, amount: transaction.amount, account: labelOf(transaction.account) };
+      if (transaction.toAccount) {
+        record.to = labelOf(transaction.toAccount);
+      }
+      if (transaction.category) {
+        record.category = transaction.category;
+        record.sub = transaction.sub || '';
+      }
+      record.store = storeTokenForCheck(transaction);
+      if (transaction.include === false) {
+        record.include = false;
+      }
+      if (transaction.payMethod && transaction.payMethod !== 'once') {
+        record.payMethod = transaction.payMethod;
+        if (transaction.payMethod === 'installment') {
+          record.installments = transaction.installments;
+          if (transaction.installmentSchedule) {
+            record.schedule = transaction.installmentSchedule;
+          }
+        }
+        if (transaction.payMethod === 'skip') {
+          record.skipMonths = transaction.skipMonths;
+        }
+      }
+      if (transaction.manualBill) {
+        record.manual = true;
+      }
+      if (transaction.billMonth) {
+        record.billMonth = transaction.billMonth;
+      }
+      if (transaction.recurringId) {
+        record.recurring = true;
+      }
+      if (transaction.importId) {
+        record.imported = true;
+      }
+      if (transaction.type === 'expense' && looksLikePaymentText(transaction.description)) {
+        record.paymentWords = true; // 内容に「引き落とし」「支払」などがある（カードへの支払いを支出で入れたかもしれない）
+      }
+      return record;
+    }),
+  };
+  return data;
+}
+
+/** 点検データを、ファイルにする文字にする（記録は1行に1件。読みやすく・小さく） */
+function checkExportText(today) {
+  const data = buildCheckExport(today);
+  const records = data.records;
+  data.records = '__RECORDS__';
+  const head = JSON.stringify(data, null, 1);
+  const lines = records.map((record) => '  ' + JSON.stringify(record)).join(',\n');
+  return head.replace('"__RECORDS__"', '[\n' + lines + '\n ]') + '\n';
+}

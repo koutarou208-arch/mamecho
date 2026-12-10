@@ -437,6 +437,7 @@ function settingsNumberCheckCardHtml() {
     tipTextHtml('tip-number-check', 'カードの請求が多すぎる・少なすぎるなど、数字がおかしいと思ったときに押してください。この端末の中だけで調べて、外へは何も送りません。') + '</div>';
   if (!isNumberCheckOpen) {
     html += '<div class="row-gap"><button type="button" class="btn primary" data-action="run-number-check">点検する</button></div>';
+    html += checkExportRowHtml();
     return html + '</section>';
   }
 
@@ -475,7 +476,25 @@ function settingsNumberCheckCardHtml() {
   }
   html += '<div class="row-gap" style="margin-top:14px"><button type="button" class="btn small" data-action="run-number-check">もう一度点検する</button>' +
     '<button type="button" class="btn small ghost" data-action="close-number-check">閉じる</button></div>';
+  html += checkExportRowHtml();
   return html + '</section>';
+}
+
+/**
+ * 「Claude に見せる点検データ」を保存するボタン（中身は 06 の checkExportText。名前・メモ・お店の名前は入れない）。
+ * 保存したファイルを Claude との会話に付けると、二重などを調べてもらえる。
+ */
+function checkExportRowHtml() {
+  return '<div class="row-gap" style="margin-top:12px"><button type="button" class="btn small" data-action="export-check-data" data-icon="download">Claude に見せる点検データを保存</button>' +
+    tipButtonHtml('tip-check-export') + '</div>' +
+    tipTextHtml('tip-check-export', '家計簿の形と数字だけのファイルです。口座の名前・メモ・お店の名前は入りません（口座は「銀行1」、お店は「店ab12cd」のような記号になります）。' +
+      '暗号化はされません。Claude との会話にこのファイルを付けると、二重に数えていないかなどを調べてもらえます。');
+}
+
+/** 「Claude に見せる点検データを保存」が押されたとき */
+function exportCheckData() {
+  const today = todayText();
+  offerDownload('mamecho-check-' + today + '.json', checkExportText(today)); // 17-csv-and-backup.js
 }
 
 /** 点検の1件の中身（記録1件ずつのときは、押すとその記録が開く） */

@@ -1532,6 +1532,39 @@ appState.monthly = savedForOverlap.monthly;
 allTransactions = [];
 accountById = {};
 
+section('Claude に見せる点検データ（名前・メモ・お店の名前を入れない）');
+const savedForExport = { profile: appState.profile, monthly: appState.monthly };
+const exportBank = { id: 'ex-bank', name: 'ヒミツ銀行 ないしょ支店', kind: 'bank', opening: 100000, openDate: '2026-10-01' };
+const exportCard = { id: 'ex-card', name: 'わたしのエポス', kind: 'card', opening: -20000, openDate: '2026-10-01', card: { company: 'epos', cycleIndex: 0, payFrom: 'ex-bank' } };
+appState.profile = { settings: { startDay: 1 }, accounts: [exportBank, exportCard], budgets: {}, rules: [], recurring: [], chat: [] };
+appState.monthly = {};
+for (const record of [
+  { id: 'ex1', date: '2026-11-03', type: 'expense', amount: 1200, account: 'ex-card', category: 'food', sub: '外食', description: 'ひみつのカフェ', memo: 'だれにも言わないメモ', include: true },
+  { id: 'ex2', date: '2026-11-04', type: 'expense', amount: 800, account: 'ex-card', category: 'food', sub: '外食', description: 'ひみつのカフェ', memo: '', include: true },
+  { id: 'ex3', date: '2026-11-05', type: 'expense', amount: 30000, account: 'ex-bank', category: 'other', sub: '未分類', description: 'わたしのエポス 引き落とし', memo: '', include: true },
+  { id: 'ex4', date: '2026-11-25', type: 'income', amount: 300000, account: 'ex-bank', category: 'salary', sub: '給与', description: '給与 ひみつ商事', memo: '', include: true },
+]) {
+  placeTransaction(appState.monthly, record);
+}
+placeTransaction(appState.monthly, manualBillRecord(exportCard, '2026-12', 40000, null));
+rebuildIndexes();
+const exportTextForTest = checkExportText('2026-12-10');
+const exportForTest = JSON.parse(exportTextForTest);
+check('点検データ: 口座の名前・メモ・お店の名前・会社の名前が入らない',
+  !/ヒミツ銀行|ないしょ|わたしのエポス|ひみつのカフェ|だれにも言わない|ひみつ商事/.test(exportTextForTest));
+same('点検データ: 口座は呼び名（カードは会社の名前つき）', exportForTest.accounts.map((account) => account.label).join(','), '銀行1,カード1（エポスカード）');
+same('点検データ: カードの締め日・支払日・引き落とし口座', exportForTest.accounts[1].card.cycle + ' / ' + exportForTest.accounts[1].card.payFrom, describeCycle(cardSettings(exportCard)) + ' / 銀行1');
+same('点検データ: 記録は全部（日付の順）', exportForTest.records.map((record) => record.date).join(','), '2026-11-03,2026-11-04,2026-11-05,2026-11-25,2026-11-27');
+check('点検データ: 同じお店は同じ記号（ちがうお店はちがう記号）', exportForTest.records[0].store === exportForTest.records[1].store && exportForTest.records[0].store !== exportForTest.records[3].store && /^店[0-9a-z]{6}$/.test(exportForTest.records[0].store));
+same('点検データ: 「仮」はアプリが作った文で書き、印をつける', exportForTest.records[4].store + ' ' + exportForTest.records[4].manual + ' ' + exportForTest.records[4].billMonth, '支払い予定（仮）2026年12月 true 2026-12');
+same('点検データ: 「引き落とし」などのことばがある支出には印', exportForTest.records[2].paymentWords, true);
+check('点検データ: 数字の点検の結果も入る（文の中の名前も置きかえる）', exportForTest.check.problems.length > 0 && exportForTest.check.problems.every((problem) => problem.lines.every((line) => !/わたしのエポス|ひみつ|ヒミツ/.test(line))));
+check('点検データ: 「仮」と明細の二重も、点検の結果に出る', exportForTest.check.problems.some((problem) => problem.kind === 'manual-and-detail' && /カード1（エポスカード）/.test(problem.lines[0])));
+appState.profile = savedForExport.profile;
+appState.monthly = savedForExport.monthly;
+allTransactions = [];
+accountById = {};
+
 section('Claude と話す: Claude に渡すデータ');
 const aiCard = { id: 'card1', name: 'ヒミツのカード', kind: 'card', opening: 0, openDate: '2026-01-01', card: { company: 'jcb', cycleIndex: 0 } };
 const aiBank = { id: 'bank1', name: 'ヒミツ銀行', kind: 'bank', opening: 0, openDate: '2026-01-01' };

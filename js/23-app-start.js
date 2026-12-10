@@ -539,6 +539,7 @@ const ACTIONS = {
   'restore-yes': () => restoreBackupConfirmed(),
   'backup-passphrase-open': () => openEncryptedBackupFromForm(),
   // 数字の点検（14）
+  'export-check-data': () => exportCheckData(), // 14-screen-settings.js（Claude に見せる点検データ）
   'run-number-check': () => {
     isNumberCheckOpen = true;
     isDuplicateFixConfirmOpen = false;

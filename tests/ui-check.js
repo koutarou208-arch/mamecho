@@ -32,7 +32,7 @@ const DATA_SETS = ['sample', 'rich', 'small']; // サンプル・たくさん入
 const MONKEY_WIDTHS = process.argv.includes('layout') ? [] : [393, 1280]; // 全部のボタンを押してみる幅
 
 // 押すと、ファイルを選ぶ画面・ダウンロード・Face ID・ページの読み直しなどになり、自動では試せないボタン
-const SKIP_ACTIONS = /^(reload-app|start-own|export-csv|export-backup|restore-backup|copy-text|copy-report|wipe-yes|forget-lock-yes|lock-now|unlock-biometric|biometric-|pick-receipt|open-lock-dialog)/;
+const SKIP_ACTIONS = /^(reload-app|start-own|export-csv|export-backup|export-check-data|restore-backup|copy-text|copy-report|wipe-yes|forget-lock-yes|lock-now|unlock-biometric|biometric-|pick-receipt|open-lock-dialog)/;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',

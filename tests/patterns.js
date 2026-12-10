@@ -546,6 +546,7 @@ function runLedgerPatternTests() {
   const noFalseAlarm = startRule('家計簿: ふつうの記録だけなら、数字の点検はまちがいを知らせない');
   const faults = startRule('家計簿: わざとまちがいを入れると、数字の点検が必ず見つける');
   const summary = startRule('家計簿: Claude 用のまとめに、口座の名前・メモが入らず、カードの合計が合う');
+  const checkExport = startRule('家計簿: Claude に見せる点検データに、口座の名前・メモ・お店の名前が入らず、記録の数と金額の合計は家計簿と同じ');
   const backup = startRule('家計簿: バックアップの文字にして戻すと、まったく同じ');
   const csv = startRule('家計簿: CSV に書き出して取り込むと、同じ日付・金額・内容・メモになる');
   const csvTwice = startRule('家計簿: 同じ CSV をもう一度取り込んでも、1件も増えない');
@@ -764,6 +765,27 @@ function runLedgerPatternTests() {
     recordRule(summary, leaked.length === 0 && cardTotalsOk && !text.includes('NaN') && !text.includes('undefined'),
       () => label + ' もれた: ' + leaked.join(', ') + ' / カードの合計 ' + (cardTotalsOk ? 'OK' : 'ちがう'));
 
+    // Claude に見せる点検データ: 名前・メモ・お店の名前が入らない。記録の数と金額の合計は同じ
+    const exportText = checkExportText(today);
+    const checkExported = JSON.parse(exportText);
+    // お店の名前は「お店」と「点検の文」の中だけを見る（水道代・カフェなどは、カテゴリの名前としては入ってよいため）
+    const storeText = checkExported.records.map((record) => record.store).join('\n') + '\n' +
+      checkExported.check.problems.map((problem) => problem.lines.join('\n')).join('\n');
+    const exportLeaks = ledger.accounts.filter((account) => exportText.includes(account.name)).map((account) => account.name)
+      .concat(ledger.records.filter((record) => record.memo && exportText.includes(record.memo)).map((record) => record.memo))
+      .concat(PATTERN_STORES.filter((store) => store.length >= 2 && storeText.includes(store)));
+    let exportedTotal = 0;
+    for (const record of checkExported.records) {
+      exportedTotal = exportedTotal + record.amount;
+    }
+    let ledgerTotal = 0;
+    for (const record of allTransactions) {
+      ledgerTotal = ledgerTotal + record.amount;
+    }
+    recordRule(checkExport, exportLeaks.length === 0 && checkExported.records.length === allTransactions.length && exportedTotal === ledgerTotal &&
+      !exportText.includes('undefined') && !exportText.includes('NaN'),
+      () => label + ' もれた: ' + exportLeaks.slice(0, 5).join(', ') + ' / 件数 ' + checkExported.records.length + '/' + allTransactions.length + ' / 合計 ' + exportedTotal + '/' + ledgerTotal);
+
     // バックアップの行き帰り
     const backupData = { app: 'mamecho', version: 1, exportedAt: '2026-10-28T00:00:00.000Z', profile: appState.profile, monthly: appState.monthly };
     const restored = parseBackupText(backupToText(backupData));
@@ -831,7 +853,7 @@ function runLedgerPatternTests() {
       }
     }
   }
-  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, backup, csv, csvTwice]) {
+  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, checkExport, backup, csv, csvTwice]) {
     finishRule(rule);
   }
   restoreGlobalsForTest(saved);
