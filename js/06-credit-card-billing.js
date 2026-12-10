@@ -344,6 +344,30 @@ function installmentPlan(amount, count, annualRate) {
   return plan;
 }
 
+/**
+ * 明細書に書いてあった分割の予定（transaction.installmentSchedule）が使えるなら、それを返す（使えなければ null）。
+ * 使える条件: [{ month: '2026-08', amount: 644 }, …] の形で、金額は1円以上の整数、月は続いていて、
+ * 足すと記録の金額（手数料こみのご利用金額）と同じ。記録の金額をあとで直して合わなくなったら、ふつうの計算にもどる。
+ */
+function fixedInstallmentSchedule(transaction) {
+  const schedule = transaction.installmentSchedule;
+  if (!Array.isArray(schedule) || schedule.length === 0 || schedule.length > 120) {
+    return null;
+  }
+  let total = 0;
+  for (let index = 0; index < schedule.length; index++) {
+    const item = schedule[index] || {};
+    if (!/^\d{4}-\d{2}$/.test(String(item.month)) || !Number.isInteger(item.amount) || item.amount <= 0) {
+      return null;
+    }
+    if (index > 0 && item.month !== addMonths(schedule[index - 1].month, 1)) {
+      return null;
+    }
+    total = total + item.amount;
+  }
+  return total === transaction.amount ? schedule : null;
+}
+
 /** スキップ払いの手数料 = 利用額 × 月利 × ずらした月数 */
 function skipFee(amount, months, annualRate) {
   // 0.0001 円を足すのは、小数の計算誤差で 449.9999… になり1円少なくなるのを防ぐため
@@ -435,6 +459,11 @@ function buildCardBills(account, records, keepEmptyBills) {
   const cardRecords = records || transactionsOfAccount(account.id);
 
   for (const transaction of cardRecords) {
+    // 基準日より前の記録は、登録したときの残高（未払い）にもう入っているとみなす（残高の計算と同じ。05 の balanceOn）。
+    // 請求にも入れない（入れると、登録時の未払い残高と二重になる。払い終わった昔の請求が「未記録」に見えることもなくなる）
+    if (account.openDate && transaction.date < account.openDate) {
+      continue;
+    }
     // 「月ごとの金額だけ」を手入力した支払い予定（新しい形は支出、古い形は残高修正）
     if (transaction.manualBill && transaction.account === account.id) {
       addToBill(transaction.billMonth, 'manual', transaction, '手入力の支払い予定（仮）', manualBillAmountOf(transaction), 0);
@@ -471,6 +500,13 @@ function buildCardBills(account, records, keepEmptyBills) {
       const halfFee = Math.floor(totalFee / 2);
       addToBill(month1, 'bonus2', transaction, 'ボーナス2回払い 1/2回目', half, halfFee);
       addToBill(month2, 'bonus2', transaction, 'ボーナス2回払い 2/2回目', amount - half, totalFee - halfFee);
+    } else if (method === 'installment' && fixedInstallmentSchedule(transaction)) {
+      // 明細書（PDF）に書いてあった分割の予定（月ごとの金額。手数料こみ）を、そのまま使う
+      const schedule = fixedInstallmentSchedule(transaction);
+      for (let index = 0; index < schedule.length; index++) {
+        const label = '分割払い ' + (index + 1) + '/' + schedule.length + '回目（明細書の予定）';
+        addToBill(schedule[index].month, 'installment', transaction, label, schedule[index].amount, 0);
+      }
     } else if (method === 'installment') {
       const count = Number(transaction.installments) || 3;
       const plan = installmentPlan(amount, count, installmentRateFor(settings, count, transaction.date));
@@ -937,6 +973,39 @@ function cardsToOffset(records) {
   return found;
 }
 
+/**
+ * 「仮」と取り込んだ明細が、同じカード・同じ支払い月に両方入っているもの（二重に数えているもの）の一覧。
+ *   accountIds … 調べるカードの id の一覧（省略すると全部のカード）
+ * 返す形: [{ account, entry: 仮の記録, check: manualBillCheck の結果 }]（支払い月の順）
+ * 仮は、明細が届くまでの「だいたいの合計」。明細が入ったら、仮を消して明細だけにする（相殺）。
+ */
+function overlappingManualBills(accountIds) {
+  const found = [];
+  for (const account of cardAccounts()) {
+    if (accountIds && !accountIds.includes(account.id)) {
+      continue;
+    }
+    for (const entry of manualBillsOf(account)) {
+      const check = manualBillCheck(account, entry);
+      if (check.hasDetail) {
+        found.push({ account: account, entry: entry, check: check });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * 二重になっている仮の id の集まり（入出金の行に「明細と二重」の札をつけるため）。
+ * データが変わるまで覚えておく（05 の rebuildIndexes と、画面を描き直すたびに忘れる）。
+ */
+function overlappingManualBillIds() {
+  if (manualOverlapCache === null) {
+    manualOverlapCache = new Set(overlappingManualBills().map((item) => item.entry.id));
+  }
+  return manualOverlapCache;
+}
+
 /** 手入力の金額を保存する。amount が 0 なら削除。エラーのときは文を返す */
 function saveManualBill(account, month, amount) {
   const existing = manualBillsOf(account).find((item) => item.billMonth === month);
@@ -1095,8 +1164,8 @@ function cardCalculationProblems(account, skipIds) {
   }
   let revolvingUsed = 0;
   for (const transaction of transactionsOfAccount(account.id)) {
-    if (transaction.account !== account.id) {
-      continue;
+    if (transaction.account !== account.id || (account.openDate && transaction.date < account.openDate)) {
+      continue; // 基準日より前の記録は、請求に入れない（buildCardBills と同じ）
     }
     let expected = null;
     if (transaction.manualBill) {

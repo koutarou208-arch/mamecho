@@ -566,6 +566,19 @@ main:focus { outline: none; }
   vertical-align: 1px;
 }
 
+/* 気をつけてほしい札（「明細と二重」など） */
+/* 取り込みの画面のファイル名（長い英数字の名前でも、画面の幅で折り返す） */
+.import-file-line { overflow-wrap: anywhere; }
+/* 取り込みの照合の札は文が長いので、せまい画面では札の中で折り返す（はみ出さないように） */
+.import-summary .status-chip { white-space: normal; align-items: flex-start; }
+/* 取り込みの見本の表: 内容は折り返し、分類はその下に小さく（17 の renderImport） */
+.preview-table table { width: 100%; }
+.preview-table .preview-date { white-space: nowrap; font-size: 12px; }
+.preview-table .preview-desc { text-align: left; overflow-wrap: anywhere; white-space: normal; width: 100%; } /* table.data の「折り返さない」をここだけやめる */
+.preview-table .preview-desc > span { display: block; }
+.overlap-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; padding: 8px 10px; border-radius: var(--radius-small); background: color-mix(in oklab, var(--warn) 10%, var(--surface)); }
+.tag.warn { color: var(--warn-text); border-color: color-mix(in oklab, var(--warn) 60%, var(--rule)); background: color-mix(in oklab, var(--warn) 14%, var(--surface)); font-weight: 600; }
+
 /* 途中で折り返さない文字（日付など。monthDayHtml） */
 .no-break { white-space: nowrap; }
 

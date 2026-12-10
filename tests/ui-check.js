@@ -264,6 +264,18 @@ function openScreenInPage(target) {
     appState.profile.projections[periodKey(previous)] = { made: range.start, at: 0, endDate: range.last, amount: assetBreakdownOn(range.last).net - 12345678 };
     appState.period = previous;
   }
+  if (mode === 'overlap') {
+    // 「仮」と明細の二重を起こす（ホームの知らせと、入出金の「明細と二重」の札を出す）。大きな金額で、はみ出しも確かめる
+    const card = appState.profile.accounts.find((account) => account.kind === 'card');
+    if (card && !allTransactions.some((item) => item.id === 'ui-overlap-buy2')) {
+      const month = billingMonthOf(todayText(), cardSettings(card));
+      const provisional = manualBillRecord(card, month, 987654321, null);
+      placeTransaction(appState.monthly, provisional);
+      placeTransaction(appState.monthly, { id: 'ui-overlap-buy2', date: todayText(), type: 'expense', amount: 12345, account: card.id, category: 'food', sub: '外食', description: '二重のテスト', include: true, createdAt: 2 });
+      rebuildIndexes();
+      appState.period = periodOf(provisional.date);
+    }
+  }
   if (name === 'report') {
     appState.reportType = mode === 'income' ? 'income' : 'expense';
   }
@@ -304,6 +316,43 @@ function openDialogInPage(name) {
     'カード（設定）': () => openAccountDialog(appState.profile.accounts.find((account) => account.kind === 'card') || null, 'card'),
     '通帳': () => openPassbook(appState.profile.accounts[0].id),
     'CSV取り込み': () => openImportDialog(),
+    // PDF の明細書を読んだあとの画面（作った見本の明細書。長いお店の名前・分割の予定・合計が合わない、をまぜる）
+    'PDF取り込み': () => {
+      openImportDialog();
+      const card = appState.profile.accounts.find((account) => account.kind === 'card');
+      const statement = {
+        company: 'epos', cardName: 'エポスゴールドカード', payDate: '2026-12-27', statementTotal: 1234567, skipped: [], skippedPayment: 0,
+        rows: [
+          { date: '2026-11-27', description: 'AP/ウエルシアヤツキヨクニホンバシ1ゴウテンとてもながいおみせのなまえ', amount: 1234567, method: 'once', installments: 0, schedule: null, thisPayment: 1234567 },
+          { date: '2026-07-10', description: 'テストジム', amount: 3100, method: 'installment', installments: 6, thisPayment: 500,
+            schedule: [{ month: '2026-08', amount: 600 }, { month: '2026-09', amount: 500 }, { month: '2026-10', amount: 500 }, { month: '2026-11', amount: 500 }, { month: '2026-12', amount: 500 }, { month: '2027-01', amount: 500 }] },
+        ],
+      };
+      const table = pdfStatementToImportTable(statement);
+      Object.assign(importState, {
+        source: 'pdf', fileName: 'とても長い名前の明細書のファイル_20261210_UseDetailReference.pdf', lineOffset: 0, rows: table.rows, rowExtras: table.extras, hasHeader: true,
+        amountMode: 'signed', invert: true, accountId: card ? card.id : appState.profile.accounts[0].id,
+        columns: { date: 0, description: 1, amount: 2, out: -1, in: -1, category: -1, sub: -1, memo: -1, account: -1, transfer: -1, include: -1 },
+        pdfStatement: { cardName: statement.cardName, payDate: statement.payDate, company: 'epos', check: pdfStatementCheck(statement), skipped: [] },
+        step: 'map',
+      });
+      renderImport();
+    },
+    // 取り込んだあとの「仮を消しますか」（作った仮と明細で、二重を起こして出す）
+    'PDF取り込み（仮を消す）': () => {
+      openImportDialog();
+      const card = appState.profile.accounts.find((account) => account.kind === 'card') || null;
+      if (card) {
+        const month = billingMonthOf(todayText(), cardSettings(card));
+        placeTransaction(appState.monthly, manualBillRecord(card, month, 123456789, null));
+        placeTransaction(appState.monthly, { id: 'ui-overlap-buy', date: todayText(), type: 'expense', amount: 98765432, account: card.id, category: 'food', sub: '外食', description: 'とても長いお店の名前のテスト用の明細', include: true, createdAt: 1 });
+        rebuildIndexes();
+      }
+      importState.importedMessage = '123件を取り込みました';
+      importState.offsetIds = overlappingManualBills().map((item) => item.entry.id);
+      importState.step = 'offset';
+      renderImport();
+    },
     'ロック': () => openLockDialog(),
     'Claude 用のまとめ': () => openClaudeSummary(),
   };
@@ -348,8 +397,8 @@ async function main() {
   const { chromium } = loadPlaywright();
   const browser = await launchBrowser(chromium);
   const problems = [];
-  const screens = ['home', 'home:change', 'home:past', 'transactions', 'transactions:search', 'report', 'report:income', 'budget', 'budget:edit', 'cards', 'accounts', 'takehome', 'settings', 'settings:check'];
-  const dialogs = ['入出金（新しく）', '入出金（編集）', '口座（新しく）', 'カード（新しく）', 'カード（設定）', '通帳', 'CSV取り込み', 'ロック', 'Claude 用のまとめ'];
+  const screens = ['home', 'home:change', 'home:past', 'home:overlap', 'transactions', 'transactions:search', 'transactions:overlap', 'report', 'report:income', 'budget', 'budget:edit', 'cards', 'accounts', 'takehome', 'settings', 'settings:check'];
+  const dialogs = ['入出金（新しく）', '入出金（編集）', '口座（新しく）', 'カード（新しく）', 'カード（設定）', '通帳', 'CSV取り込み', 'PDF取り込み', 'PDF取り込み（仮を消す）', 'ロック', 'Claude 用のまとめ'];
   let checkedViews = 0;
   let pressedButtons = 0;
   const startedAt = Date.now();

@@ -1411,6 +1411,127 @@ check('暗号化ロックの説明: いまの決まり（バックアップは�
   lockDetailText().includes('ロックがオンなら暗号化') && lockDetailText().includes('CSV の書き出しは暗号化されません') && lockDetailText().includes('お店ごとの合計'));
 check('暗号化ロックの説明: 離れたらロックする時間は、本当の設定の数字から書く', lockDetailText().includes(AUTO_LOCK_MINUTES + '分') && lockDetailText().includes(Math.round(LOCK_AFTER_LEAVING_SECONDS / 60) + '分'));
 
+section('PDF の明細書を読む（行の形から明細へ）');
+// 見本の行（groupPdfLines と同じ形）を作る道具。cells は [x, 文字] の組（本物の明細書とは関係のない、作った値）
+function pdfLineForTest(cells) {
+  const lineCells = cells.map((pair) => ({ x: pair[0], text: pair[1] }));
+  return { page: 1, y: 0, cells: lineCells, text: lineCells.map((cell) => cell.text).join(' ') };
+}
+const eposLinesForTest = [
+  pdfLineForTest([[307, 'いつもエポスカードをご利用いただき、ありがとうございます。']]),
+  pdfLineForTest([[89, 'ご利用代金明細書']]),
+  pdfLineForTest([[323, 'お支払日'], [382, '2026年12月27日(お引落し日2026年12月28日)']]),
+  pdfLineForTest([[311, 'お支払金額合計'], [506, '7,500円']]),
+  pdfLineForTest([[54, '・口座へのご入金は…'], [321, 'カード種類'], [472, 'エポスゴールドカード']]),
+  pdfLineForTest([[87, '＜ショッピングご利用分（１回）＞　']]),
+  pdfLineForTest([[53, '26'], [65, '11'], [76, '27'], [87, 'ＡＰ／テストストア　　ニホンバシ　'], [320, '1,200'], [346, '１回'], [373, '1'], [413, '1,200']]),
+  pdfLineForTest([[53, '26'], [65, '11'], [76, '03'], [87, 'テストショップ　'], [326, '800'], [346, '１回'], [373, '1'], [419, '800']]),
+  pdfLineForTest([[87, '＜ショッピングご利用分（分割・ボーナス）＞　']]),
+  pdfLineForTest([[53, '26'], [65, '07'], [76, '10'], [87, 'テストジム　'], [320, '3,100'], [346, '分割'], [373, '5'], [419, '500'], [434, '    600円× 1回'], [533, '▲']]),
+  pdfLineForTest([[434, '（26年08月）']]),
+  pdfLineForTest([[434, '    500円× 5回']]),
+  pdfLineForTest([[434, '（26年09月～27年01月）']]),
+  pdfLineForTest([[87, '＜キャッシングご利用分＞　']]),
+  pdfLineForTest([[53, '26'], [65, '11'], [76, '15'], [87, 'キャッシング　'], [317, '5,000'], [346, '１回'], [373, '1'], [410, '5,000']]),
+];
+const eposForTest = parseStatementLines(eposLinesForTest);
+same('PDF: エポスの明細書と見分ける', eposForTest.company, 'epos');
+same('PDF: カードの種類・お支払日・合計', [eposForTest.cardName, eposForTest.payDate, eposForTest.statementTotal].join(' '), 'エポスゴールドカード 2026-12-27 7500');
+same('PDF: 明細の件数（キャッシングは取り込まない）', eposForTest.rows.length + '件 / 飛ばした ' + eposForTest.skipped.length + '件', '3件 / 飛ばした 1件');
+same('PDF: 1回払いの行（日付・お店・金額・支払い方法）', [eposForTest.rows[0].date, eposForTest.rows[0].description, eposForTest.rows[0].amount, eposForTest.rows[0].method].join(' '), '2026-11-27 AP/テストストア ニホンバシ 1200 once');
+same('PDF: 分割の行（ご利用金額・回数・今回のお支払金額）', [eposForTest.rows[2].method, eposForTest.rows[2].amount, eposForTest.rows[2].installments, eposForTest.rows[2].thisPayment].join(' '), 'installment 3100 6 500');
+same('PDF: 分割の予定（摘要）を月ごとに読む', eposForTest.rows[2].schedule.map((item) => item.month + ':' + item.amount).join(','),
+  '2026-08:600,2026-09:500,2026-10:500,2026-11:500,2026-12:500,2027-01:500');
+same('PDF: 明細書の合計と1円まで一致（キャッシングの分も、照合には入れる）', JSON.stringify(pdfStatementCheck(eposForTest)), JSON.stringify({ status: 'match', statementTotal: 7500, computed: 7500, difference: 0 }));
+const eposMissing = parseStatementLines(eposLinesForTest.filter((line) => !/テストショップ/.test(line.text)));
+same('PDF: 1行でも読みもらすと、合計が合わない（差を出す）', pdfStatementCheck(eposMissing).status + ' ' + pdfStatementCheck(eposMissing).difference, 'mismatch 800');
+same('PDF: 予定を読めない形なら null', parsePdfInstallmentSchedule(['600円× 1回', '（26年08月～26年10月）']), null);
+same('PDF: 予定は、回数と月の数が合わないと null（読みちがいを使わない）', parsePdfInstallmentSchedule(['500円× 2回', '（26年09月～27年01月）']), null);
+const scheduleMismatchLines = eposLinesForTest.map((line) => (/^テストジム/.test(line.cells[3] ? line.cells[3].text : '') ? pdfLineForTest(line.cells.map((cell) => [cell.x, cell.text === '3,100' ? '3,200' : cell.text])) : line));
+same('PDF: 予定を足してもご利用金額にならないときは、予定を使わない（アプリの計算にまかせる）', parseStatementLines(scheduleMismatchLines).rows[2].schedule, null);
+same('PDF: 支払い方法のことば', ['１回', '２回', '分割', 'リボ', 'ボーナス', 'ボ一括', 'なにか'].map(pdfPayMethodOf).join(','), 'once,twice,installment,revolving,bonus,bonus,');
+
+// PDF の文字の書き方
+same('PDF の文字: \\( \\) \\\\ と8進（\\101）をもどす', unescapePdfLiteral('SHOP \\(A\\) B\\\\C \\101'), 'SHOP (A) B\\C A');
+const cmapForTest = parseToUnicodeCmap('begincodespacerange <0000> <FFFF> endcodespacerange\n2 beginbfchar <0001> <30C6> <0002> <30B9> endbfchar\n1 beginbfrange <0010> <0012> <0041> endbfrange');
+same('PDF の文字: ToUnicode の表（1つずつと、まとめて）', decodePdfString('\u0000\u0001\u0000\u0002\u0000\u0010\u0000\u0012', { kind: 'cmap', cmap: cmapForTest }), 'テスAC');
+same('PDF の文字: UCS2 の文字の形は、2バイトずつ Unicode', decodePdfString('0Æ0¹', { kind: 'ucs2', cmap: null }), 'テス');
+const itemsForTest = extractPdfTextItems('BT /F1 8 Tf 1 0 0 1 100 700 Tm <30C630B9> Tj 0 -12 Td /F2 8 Tf (abc) Tj ET q 2 0 0 2 10 10 cm BT /F2 8 Tf 1 0 0 1 5 5 Tm [(x) -120 (y)] TJ ET Q',
+  new Map([['F1', { kind: 'ucs2', cmap: null }], ['F2', { kind: 'latin', cmap: null }]]));
+same('PDF の命令: 文字と位置（Tm・Td・cm で動かした位置）', itemsForTest.map((item) => item.text + '@' + item.x + ',' + item.y).join(' '), 'テス@100,700 abc@100,688 xy@20,20');
+
+// ほかのカード会社の明細書（「日付 お店 金額」の行）
+const genericForTest = parseStatementLines([
+  pdfLineForTest([[50, 'ご請求額'], [400, '3,234円']]),
+  pdfLineForTest([[50, '2026/11/03'], [120, 'テストコンビニ'], [400, '1,234'], [450, '1回']]),
+  pdfLineForTest([[50, '26/11/05'], [120, 'テスト書店'], [400, '2,000'], [450, 'リボ']]),
+  pdfLineForTest([[50, '2026/11/06'], [120, '説明だけの行']]),
+]);
+same('PDF（ほかの会社）: 日付・お店・金額の行を読む', genericForTest.rows.map((row) => row.date + ' ' + row.description + ' ' + row.amount + ' ' + row.method).join(' / '),
+  '2026-11-03 テストコンビニ 1234 once / 2026-11-05 テスト書店 2000 revolving');
+same('PDF（ほかの会社）: 合計と1円まで一致', pdfStatementCheck(genericForTest).status, 'match');
+
+// カードの明細書のカタカナの書き方でも、カテゴリを当てる
+same('自動分類: 明細書の書き方（プライム会費・Apple・Amazon・Suica・au の電話料）',
+  ['アマゾンプライムカイヒ', 'APPLE COM BILL', 'AMAZON.CO.JP', 'AP/モバイルスイカ(アツプルヴイ)', '10ガツブン エ-ユ-デンワリヨウリヨウ'].map((text) => { const found = findAutoCategory(text, 'expense'); return found ? found.category + '/' + found.sub : 'なし'; }).join(','),
+  'hobby/サブスク,hobby/サブスク,daily/日用品,transport/電車,phone/携帯電話');
+
+section('PDF の明細書を取り込む（分割の予定・仮との二重）');
+const pdfCard = { id: 'pdf-card', name: 'テストエポス', kind: 'card', opening: 0, openDate: '2026-01-01', card: { company: 'epos', cycleIndex: 0 } };
+const pdfBank = { id: 'pdf-bank', name: 'テスト銀行', kind: 'bank', opening: 100000, openDate: '2026-01-01' };
+const pdfTable = pdfStatementToImportTable(eposForTest);
+same('取り込みの表: 見出し＋3行（おまけの情報も同じ行の番号）', pdfTable.rows.length + ' ' + pdfTable.extras.length, '4 4');
+const pdfSettings = { hasHeader: true, columns: { date: 0, description: 1, amount: 2, out: -1, in: -1, category: -1, sub: -1, memo: -1, account: -1, transfer: -1, include: -1 },
+  amountMode: 'signed', invert: true, accountId: 'pdf-card', rowExtras: pdfTable.extras };
+const pdfConverted = convertCsvRows(pdfTable.rows, pdfSettings, [], [pdfCard, pdfBank]);
+same('取り込み: 3件とも支出', pdfConverted.ready.map((item) => item.type + ':' + item.amount).join(','), 'expense:1200,expense:800,expense:3100');
+same('取り込み: 1回払いは支払い方法を付けない', pdfConverted.ready[0].payMethod, undefined);
+same('取り込み: 分割は回数と予定を付ける', pdfConverted.ready[2].payMethod + ' ' + pdfConverted.ready[2].installments + '回 ' + pdfConverted.ready[2].installmentSchedule.length + 'か月', 'installment 6回 6か月');
+same('取り込み: カードでない口座に入れるときは、支払い方法を付けない', convertCsvRows(pdfTable.rows, { ...pdfSettings, accountId: 'pdf-bank' }, [], [pdfCard, pdfBank]).ready[2].payMethod, undefined);
+same('取り込み: 同じ明細書を2回取り込んでも、2回目は全部重複で飛ばす', convertCsvRows(pdfTable.rows, pdfSettings, pdfConverted.ready, [pdfCard, pdfBank]).duplicates, 3);
+
+// 明細書の予定どおりの分割（手数料こみの金額を、そのまま毎月の請求に入れる）
+const scheduledBuy = pdfConverted.ready[2];
+const scheduledBills = buildCardBills(pdfCard, [scheduledBuy]);
+same('分割の予定: 毎月の請求に、明細書の金額がそのまま入る（手数料は別に足さない）', scheduledBills.map((bill) => bill.month + ':' + bill.total + '/' + bill.fee).join(','),
+  '2026-08:600/0,2026-09:500/0,2026-10:500/0,2026-11:500/0,2026-12:500/0,2027-01:500/0');
+check('分割の予定: 使える形なら予定を返す', fixedInstallmentSchedule(scheduledBuy) !== null);
+same('分割の予定: 金額を直して予定と合わなくなったら、ふつうの計算にもどる', fixedInstallmentSchedule({ ...scheduledBuy, amount: 3000 }), null);
+same('分割の予定: 月がとんでいたら使わない', fixedInstallmentSchedule({ amount: 1000, installmentSchedule: [{ month: '2026-08', amount: 500 }, { month: '2026-10', amount: 500 }] }), null);
+same('分割の予定: 整数でない金額は使わない', fixedInstallmentSchedule({ amount: 1000, installmentSchedule: [{ month: '2026-08', amount: 500.5 }, { month: '2026-09', amount: 499.5 }] }), null);
+same('分割の予定: ふつうの計算にもどると、手数料をアプリで計算する', buildCardBills(pdfCard, [{ ...scheduledBuy, amount: 3000 }]).some((bill) => bill.fee > 0), true);
+same('コピー: 分割の予定は引きつがない（新しい買い物の予定はちがうため）', 'installmentSchedule' in copyForNewRecord(scheduledBuy, '2026-12-10'), false);
+
+// 基準日より前の買い物は、登録時の未払い残高に入っている（請求に入れると二重）
+const openedCard = { id: 'opened-card', name: '途中から登録したカード', kind: 'card', opening: -50000, openDate: '2026-10-01', card: { company: 'epos', cycleIndex: 0 } };
+const beforeOpen = { id: 'bo1', date: '2026-09-20', type: 'expense', amount: 7000, account: 'opened-card', category: 'food', sub: '外食', description: '登録の前', include: true };
+const afterOpen = { id: 'ao1', date: '2026-10-05', type: 'expense', amount: 3000, account: 'opened-card', category: 'food', sub: '外食', description: '登録のあと', include: true };
+const openedBills = buildCardBills(openedCard, [beforeOpen, afterOpen]);
+same('基準日: 請求は、登録時の未払い残高と、基準日からの買い物だけ（基準日より前の買い物は入れない）', openedBills.map((bill) => bill.month + ':' + bill.total).join(','), '2026-10:50000,2026-11:3000');
+same('基準日: 請求の元金の合計 = カードの借金（残高と同じ決まり）', openedBills.reduce((sum, bill) => sum + bill.principal, 0), 50000 + 3000);
+
+// 「仮」と明細の二重を見つける
+const savedForOverlap = { profile: appState.profile, monthly: appState.monthly };
+appState.profile = { settings: { startDay: 1 }, accounts: [pdfCard, pdfBank], budgets: {}, rules: [], recurring: [], chat: [] };
+appState.monthly = {};
+const provisionalForTest = manualBillRecord(pdfCard, '2026-12', 40000, null);
+placeTransaction(appState.monthly, provisionalForTest);
+rebuildIndexes();
+same('二重: 明細がまだなければ、二重ではない', overlappingManualBills().length, 0);
+placeTransaction(appState.monthly, { ...pdfConverted.ready[0] }); // 11/27 の1回払い → エポス（27日締め）の12月払い
+rebuildIndexes();
+const overlapForTest = overlappingManualBills();
+same('二重: 同じカード・同じ支払い月に明細が入ったら、二重', overlapForTest.length + ' ' + overlapForTest[0].entry.id + ' ' + overlapForTest[0].check.detailAmount, '1 ' + provisionalForTest.id + ' 1200');
+check('二重: 札をつけるための id の一覧にも入る', overlappingManualBillIds().has(provisionalForTest.id));
+same('二重: 調べるカードをしぼれる（ほかのカードだけなら0）', overlappingManualBills(['pdf-bank']).length, 0);
+placeTransaction(appState.monthly, { ...pdfConverted.ready[1], date: '2026-12-01', id: 'next-month-buy' }); // 12/1 は1月払い
+rebuildIndexes();
+same('二重: ちがう支払い月の明細だけなら、ふえない', overlappingManualBills().length, 1);
+appState.profile = savedForOverlap.profile;
+appState.monthly = savedForOverlap.monthly;
+allTransactions = [];
+accountById = {};
+
 section('Claude と話す: Claude に渡すデータ');
 const aiCard = { id: 'card1', name: 'ヒミツのカード', kind: 'card', opening: 0, openDate: '2026-01-01', card: { company: 'jcb', cycleIndex: 0 } };
 const aiBank = { id: 'bank1', name: 'ヒミツ銀行', kind: 'bank', opening: 0, openDate: '2026-01-01' };
@@ -1526,6 +1647,106 @@ check('使っている色の系統は、すべて説明がある', EXPENSE_CATEG
    暗号のテスト（node で動かすときだけ。Mac の jsc には暗号の道具がないので飛ばす）
    暗号の計算は「あとで終わる」（async）ので、ほかのテストのあとにまとめて動かす。
    =========================================================== */
+/* ===========================================================
+   PDF のファイルを読むテスト（見本の PDF をその場で作って、本当に読む）
+   読むのは「あとで終わる」（async）ので、暗号のテストと同じように、最後にまとめて動かす。
+   =========================================================== */
+
+/** 文字を UTF-16（2バイトずつ）の16進にする（日本語の文字の形 UniJIS-UCS2 で書くため） */
+function utf16HexForTest(text) {
+  let hex = '';
+  for (let index = 0; index < text.length; index++) {
+    hex += text.charCodeAt(index).toString(16).padStart(4, '0');
+  }
+  return hex;
+}
+
+/**
+ * テスト用の PDF を作る（本物の明細書とは関係のない、作った中身）。
+ *   pages … ページごとの文字 [[x, y, 文字], …]。日本語は F1（UniJIS-UCS2）、英数字だけなら F2（Helvetica）で書く
+ *   compress … true ならコンテンツを縮める（FlateDecode。縮める関数 deflate を渡す）
+ * 返すもの: Uint8Array（PDF のファイルの中身）
+ */
+async function makePdfForTest(pages, deflate) {
+  const objects = [];
+  const pageNumbers = pages.map((page, index) => 3 + index * 2);
+  objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objects[2] = '<< /Type /Pages /Kids [' + pageNumbers.map((number) => number + ' 0 R').join(' ') + '] /Count ' + pages.length + ' >>';
+  const streams = {};
+  for (let index = 0; index < pages.length; index++) {
+    let content = 'q\n1 0 0 1 0 0 cm\n';
+    for (const [x, y, text] of pages[index]) {
+      const isAscii = /^[\x20-\x7e]*$/.test(text);
+      const shown = isAscii ? '(' + text.replace(/[()\\]/g, (char) => '\\' + char) + ')' : '<' + utf16HexForTest(text) + '>';
+      content += 'BT\n1 0 0 1 ' + x + ' ' + y + ' Tm\n/' + (isAscii ? 'F2' : 'F1') + ' 8 Tf\n' + shown + ' Tj\nET\n';
+    }
+    content += 'Q\n';
+    const pageNumber = pageNumbers[index];
+    objects[pageNumber] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 50 0 R /F2 51 0 R >> >> /Contents ' + (pageNumber + 1) + ' 0 R >>';
+    streams[pageNumber + 1] = content;
+  }
+  objects[50] = '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5-UniJIS-UCS2-HW-H /Encoding /UniJIS-UCS2-HW-H /DescendantFonts [52 0 R] >>';
+  objects[51] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  objects[52] = '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiKakuGo-W5 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 4 >> >>';
+  const chunks = ['%PDF-1.4\n'];
+  for (let number = 1; number < 60; number++) {
+    if (objects[number]) {
+      chunks.push(number + ' 0 obj\n' + objects[number] + '\nendobj\n');
+    } else if (streams[number] !== undefined) {
+      const raw = new Uint8Array([...streams[number]].map((char) => char.charCodeAt(0)));
+      const data = deflate ? await deflate(raw) : raw;
+      chunks.push(number + ' 0 obj\n<< /Length ' + data.length + (deflate ? ' /Filter /FlateDecode' : '') + ' >>\nstream\n');
+      chunks.push(data);
+      chunks.push('\nendstream\nendobj\n');
+    }
+  }
+  chunks.push('trailer\n<< /Root 1 0 R >>\n%%EOF\n');
+  const parts = chunks.map((chunk) => (typeof chunk === 'string' ? new Uint8Array([...chunk].map((char) => char.charCodeAt(0))) : chunk));
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset = offset + part.length;
+  }
+  return bytes;
+}
+
+async function runPdfReadingTests() {
+  section('PDF のファイルを読む（見本の PDF を作って読む）');
+  const pagesForTest = [
+    [[89, 778, 'ご利用代金明細書'], [307, 784, 'いつもエポスカードをご利用いただき、ありがとうございます。'],
+      [323, 698, 'お支払日'], [382, 698, '2026年12月27日(お引落し日2026年12月28日)'],
+      [87, 502, '＜ショッピングご利用分（１回）＞'],
+      [53, 491, '26'], [65, 491, '11'], [76, 491, '27'], [87, 491, 'ＡＰ／テスト（カッコ）ストア'], [320, 491, '1,200'], [346, 491, '１回'], [373, 491, '1'], [413, 491, '1,200'],
+      [87, 348, '＜ショッピングご利用分（分割・ボーナス）＞'],
+      [53, 337, '26'], [65, 337, '07'], [76, 337, '10'], [87, 337, 'テストジム'], [320, 337, '3,100'], [346, 337, '分割'], [373, 337, '5'], [419, 337, '500'], [434, 337, '600円× 1回'],
+      [434, 326, '（26年08月）'], [434, 315, '500円× 5回'], [434, 304, '（26年09月～27年01月）']],
+    [[274, 103, '今回のお支払合計金額（円）'], [391, 103, '1,700円']],
+  ];
+  const plain = await readPdfLines(await makePdfForTest(pagesForTest, null), async () => new Uint8Array(0));
+  same('PDF のファイル: 読めた（理由なし）', plain.problem, '');
+  same('PDF のファイル: 2ページとも読む', [...new Set(plain.lines.map((line) => line.page))].join(','), '1,2');
+  const plainStatement = parseStatementLines(plain.lines);
+  same('PDF のファイル: 日本語の文字（UCS2）と英数字（Helvetica）を読んで、明細にする', plainStatement.rows.map((row) => row.date + ' ' + row.description + ' ' + row.amount).join(' / '),
+    '2026-11-27 AP/テスト(カッコ)ストア 1200 / 2026-07-10 テストジム 3100');
+  same('PDF のファイル: 2ページめの合計と1円まで一致', pdfStatementCheck(plainStatement).status, 'match');
+
+  same('PDF のファイル: PDF でなければ理由を返す', (await readPdfLines(new Uint8Array([104, 105]), null)).problem, 'PDF のファイルではありません。');
+  const locked = await makePdfForTest(pagesForTest, null);
+  const lockedText = pdfBytesToLatin1(locked).replace('trailer\n<< /Root 1 0 R >>', 'trailer\n<< /Root 1 0 R /Encrypt 60 0 R >>');
+  check('PDF のファイル: パスワード付きは読まない（理由を返す）', /パスワード付き/.test((await readPdfLines(new Uint8Array([...lockedText].map((char) => char.charCodeAt(0))), null)).problem));
+
+  // 縮めた（FlateDecode）PDF も読める（ブラウザと同じ道具が使える実行機だけ）
+  if (typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined') {
+    const deflate = async (raw) => new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+    const packed = await readPdfLines(await makePdfForTest(pagesForTest, deflate), inflatePdfStream);
+    same('PDF のファイル: 縮めた中身も、元にもどして同じように読む', parseStatementLines(packed.lines).rows.map((row) => row.amount).join(','), '1200,3100');
+  } else {
+    print('（縮めた PDF のテストは、この実行機では飛ばしました）');
+  }
+}
+
 async function runEncryptionTests() {
   if (typeof crypto === 'undefined' || !crypto.subtle) {
     print('\n（暗号のテストは、この実行機では飛ばしました）');

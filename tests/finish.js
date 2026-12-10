@@ -7,6 +7,7 @@
 
 runEncryptionTests()
   .then(runEncryptionPatternTests)
+  .then(runPdfReadingTests)
   .catch((error) => {
     failures = failures + 1;
     print('✗ 暗号のテストが途中で止まりました: ' + error);

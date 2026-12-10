@@ -163,7 +163,11 @@ const BUILT_IN_RULES = [
   { type: 'expense', words: ['ダイソー', 'セリア', 'キャンドゥ', '無印良品', 'ニトリ', 'カインズ', 'ドン・キホーテ', 'ドンキ'], category: 'daily', sub: '日用品' },
 
   // ---- 趣味・娯楽 ----
-  { type: 'expense', words: ['NETFLIX', 'ネットフリックス', 'SPOTIFY', 'スポティファイ', 'プライム会費', 'AMAZON PRIME', 'YOUTUBE', 'DISNEY', 'ディズニープラス', 'U-NEXT', 'DAZN', 'APPLE.COM'], category: 'hobby', sub: 'サブスク' },
+  { type: 'expense', words: ['NETFLIX', 'ネットフリックス', 'SPOTIFY', 'スポティファイ', 'プライム会費', 'AMAZON PRIME', 'YOUTUBE', 'DISNEY', 'ディズニープラス', 'U-NEXT', 'DAZN', 'APPLE.COM',
+    // カードの明細書のカタカナの書き方（小さい字を大きく書く: プライムカイヒ＝プライム会費）
+    'アマゾンプライム', 'プライムカイヒ', 'APPLE COM BILL'], category: 'hobby', sub: 'サブスク' },
+  // Amazon のふつうの買い物（プライム会費は、すぐ上のサブスクで先に見つかる）
+  { type: 'expense', words: ['AMAZON', 'アマゾン'], category: 'daily', sub: '日用品' },
   { type: 'expense', words: ['映画', 'シネマ', 'TOHO', 'ゲーム', 'NINTENDO', 'PLAYSTATION'], category: 'hobby', sub: '映画・音楽・ゲーム' },
   { type: 'expense', words: ['ホテル', '旅館', 'じゃらん', '楽天トラベル', 'BOOKING'], category: 'hobby', sub: '旅行' },
 
@@ -171,7 +175,7 @@ const BUILT_IN_RULES = [
   { type: 'expense', words: ['紀伊國屋', 'ジュンク堂', '蔦屋', 'TSUTAYA', '書店', 'KINDLE'], category: 'education', sub: '書籍' },
 
   // ---- 交通費 ----
-  { type: 'expense', words: ['JR', '東京メトロ', 'メトロ', '都営', 'SUICA', 'PASMO', 'ICOCA', '京王', '小田急', '東急', '西武', '東武', '京急', '京成', '相鉄', '阪急', '阪神', '近鉄', '南海', '名鉄', '電車'], category: 'transport', sub: '電車' },
+  { type: 'expense', words: ['JR', '東京メトロ', 'メトロ', '都営', 'SUICA', 'PASMO', 'ICOCA', '京王', '小田急', '東急', '西武', '東武', '京急', '京成', '相鉄', '阪急', '阪神', '近鉄', '南海', '名鉄', '電車', 'スイカ'], category: 'transport', sub: '電車' },
   { type: 'expense', words: ['バス'], category: 'transport', sub: 'バス' },
   { type: 'expense', words: ['タクシー', 'GO タクシー', 'DIDI', 'S.RIDE'], category: 'transport', sub: 'タクシー' },
   { type: 'expense', words: ['ANA', 'JAL', 'ピーチ', 'PEACH', 'スカイマーク', 'ジェットスター'], category: 'transport', sub: '飛行機' },
@@ -194,7 +198,7 @@ const BUILT_IN_RULES = [
   { type: 'expense', words: ['水道'], category: 'utility', sub: '水道代' },
 
   // ---- 通信費 ----
-  { type: 'expense', words: ['ドコモ', 'DOCOMO', 'AU ', 'KDDI', 'ソフトバンク', 'SOFTBANK', '楽天モバイル', 'AHAMO', 'POVO', 'LINEMO', 'UQ', 'ワイモバイル', 'Y!MOBILE', '携帯'], category: 'phone', sub: '携帯電話' },
+  { type: 'expense', words: ['ドコモ', 'DOCOMO', 'AU ', 'KDDI', 'ソフトバンク', 'SOFTBANK', '楽天モバイル', 'AHAMO', 'POVO', 'LINEMO', 'UQ', 'ワイモバイル', 'Y!MOBILE', '携帯', 'デンワリヨウリヨウ'], category: 'phone', sub: '携帯電話' },
   { type: 'expense', words: ['NTT', 'フレッツ', 'NURO', '光回線', 'プロバイダ', 'BIGLOBE', 'SO-NET'], category: 'phone', sub: 'インターネット' },
   { type: 'expense', words: ['NHK'], category: 'phone', sub: '放送視聴料' },
 

@@ -314,8 +314,15 @@ function updateAmountHint() {
 
 /** 支払い方法の選択肢を作る（カードの会社によって選べるものが違う） */
 function fillPaymentMethodFields(transaction) {
+  // 回数の選択肢。明細書から取り込んだ記録（8回など、ふつうの選択肢にない回数）のときは、その回数も足す
+  const counts = INSTALLMENT_COUNTS.slice();
+  const ownCount = transaction ? Number(transaction.installments) : 0;
+  if (Number.isInteger(ownCount) && ownCount >= 2 && ownCount <= 120 && !counts.includes(ownCount)) {
+    counts.push(ownCount);
+    counts.sort((a, b) => a - b);
+  }
   let installmentOptions = '';
-  for (const count of INSTALLMENT_COUNTS) {
+  for (const count of counts) {
     installmentOptions += '<option value="' + count + '">' + count + '回</option>';
   }
   findOne('#transactionInstallments').innerHTML = installmentOptions;
@@ -465,6 +472,11 @@ function readTransactionForm() {
     transaction.payMethod = findOne('#transactionPayMethod').value || 'once';
     if (transaction.payMethod === 'installment') {
       transaction.installments = Number(findOne('#transactionInstallments').value);
+      // 明細書（PDF）から取り込んだ分割の予定は、回数を変えていなければ残す
+      // （金額を直して予定と合わなくなったら、06 の fixedInstallmentSchedule がふつうの計算にもどす）
+      if (editing && Array.isArray(editing.installmentSchedule) && editing.installmentSchedule.length === transaction.installments) {
+        transaction.installmentSchedule = editing.installmentSchedule;
+      }
     }
     if (transaction.payMethod === 'skip') {
       transaction.skipMonths = Number(findOne('#transactionSkipMonths').value);

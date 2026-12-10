@@ -7,7 +7,7 @@
    ※ ファイルを大きく変えたら、下の CACHE_NAME の数字を上げてください
    =========================================================== */
 
-const CACHE_NAME = 'mamecho-v43';
+const CACHE_NAME = 'mamecho-v44';
 
 // 最初に覚えておくファイル（アプリ本体）。電波がなくても開けるように、プログラム（js）も全部入れる。
 // ※ js のファイルを増やしたり名前を変えたりしたら、ここにも書き足すこと
@@ -38,6 +38,7 @@ const APP_FILES = [
   './js/15-dialog-transaction.js',
   './js/16-dialog-account.js',
   './js/17-csv-and-backup.js',
+  './js/17b-pdf-statement.js',
   './js/18-ai-features.js',
   './js/19-sample-data.js',
   './js/20-rules-alerts.js',

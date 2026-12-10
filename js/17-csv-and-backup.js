@@ -608,6 +608,11 @@ const importState = {
   invert: false,      // プラスの金額を支出として扱うか（カード明細）
   accountId: '',      // 取り込み先の口座
   columns: { date: -1, description: -1, amount: -1, out: -1, in: -1, category: -1, sub: -1, memo: -1, account: -1, transfer: -1, include: -1 },
+  source: 'csv',      // 'csv' か 'pdf'（カードの明細書。17b-pdf-statement.js が読む）
+  rowExtras: [],      // PDF のとき: 表の行と同じ番号に { payMethod, installments, installmentSchedule }
+  pdfStatement: null, // PDF のとき: { cardName, payDate, company, check（明細書の合計との照合）, skipped }
+  offsetIds: [],      // 取り込みのあと、明細と二重になった仮の id（「仮を消しますか」の確認に出す）
+  importedMessage: '', // 取り込みのあとに出す「n件を取り込みました」
 };
 
 /** 見出しの名前から列の意味を推測するためのパターン */
@@ -626,20 +631,34 @@ const HEADER_PATTERNS = {
 };
 
 function openImportDialog() {
-  importState.step = 'choose';
-  findOne('#importTitle').textContent = 'CSVを取り込む';
+  resetImportSource();
+  findOne('#importTitle').textContent = '明細を取り込む';
   renderImport();
   findOne('#importDialog').showModal();
+}
+
+/** ファイル選びにもどす（PDF で読んだ情報も消す） */
+function resetImportSource() {
+  importState.step = 'choose';
+  importState.offsetIds = [];
+  importState.importedMessage = '';
+  importState.source = 'csv';
+  importState.rowExtras = [];
+  importState.pdfStatement = null;
 }
 
 /** ダイアログの中身を作る */
 function renderImport() {
   const body = findOne('#importBody');
+  if (importState.step === 'offset') {
+    body.innerHTML = importOffsetHtml();
+    return;
+  }
   if (importState.step === 'choose') {
     body.innerHTML =
-      '<p>銀行やカード会社のサイトで保存した、明細のCSVを選んでください</p>' +
-      '<label class="field"><span>CSVファイル</span><input type="file" id="importFile" accept=".csv,.txt,text/csv"></label>' +
-      '<p class="hint">マネーフォワード ME の「入出金履歴」CSV も、そのまま読めます</p>';
+      '<p>銀行やカード会社のサイトで保存した、明細の CSV か PDF を選んでください</p>' +
+      '<label class="field"><span>CSV・PDF のファイル</span><input type="file" id="importFile" accept=".csv,.txt,.pdf,text/csv,application/pdf"></label>' +
+      '<p class="hint">エポスカードの「ご利用代金明細書」（PDF）や、マネーフォワード ME の「入出金履歴」CSV も、そのまま読めます</p>';
     findOne('#importFile').addEventListener('change', (event) => {
       const file = event.target.files[0];
       if (file) {
@@ -666,9 +685,19 @@ function renderImport() {
     accountOptions += '<option value="' + escapeHtml(account.id) + '"' + (account.id === importState.accountId ? ' selected' : '') + '>' + escapeHtml(account.name) + '</option>';
   }
 
-  let html = '<p class="small muted">' + escapeHtml(importState.fileName) + ' · ' + importState.rows.length + '行' +
-    (importState.lineOffset > 0 ? ' · 先頭の説明の' + importState.lineOffset + '行は読み飛ばしました' : '') + '</p>';
-  html += '<label class="check"><input type="checkbox" id="importHasHeader"' + (importState.hasHeader ? ' checked' : '') + '><span>1行目は見出し（列の名前）</span></label>';
+  const isPdf = importState.source === 'pdf';
+  let html = '';
+  if (isPdf) {
+    // PDF: 列はこちらで決めてあるので、選ぶのは取り込み先の口座だけ
+    const pdf = importState.pdfStatement;
+    html += '<p class="small muted import-file-line">' + escapeHtml(importState.fileName) + ' · ' + escapeHtml(pdf.cardName || 'カード') + 'の明細書' +
+      (pdf.payDate ? '（' + formatShortDate(pdf.payDate) + 'お支払い分）' : '') + ' · ' + (importState.rows.length - 1) + '件</p>';
+  } else {
+    html += '<p class="small muted import-file-line">' + escapeHtml(importState.fileName) + ' · ' + importState.rows.length + '行' +
+      (importState.lineOffset > 0 ? ' · 先頭の説明の' + importState.lineOffset + '行は読み飛ばしました' : '') + '</p>';
+    html += '<label class="check"><input type="checkbox" id="importHasHeader"' + (importState.hasHeader ? ' checked' : '') + '><span>1行目は見出し（列の名前）</span></label>';
+  }
+  if (!isPdf) {
   html += '<div class="field-row">' +
     '<label class="field"><span>日付の列</span><select data-import-column="date">' + columnOptions(columns.date, false) + '</select></label>' +
     '<label class="field"><span>内容の列</span><select data-import-column="description">' + columnOptions(columns.description, true) + '</select></label></div>';
@@ -692,19 +721,32 @@ function renderImport() {
     '<div class="field-row"><label class="field"><span>口座名の列（名前が合えばその口座に入れる）</span><select data-import-column="account">' + columnOptions(columns.account, true) + '</select></label>' +
     '<label class="field"><span>振替の印の列（1なら飛ばす）</span><select data-import-column="transfer">' + columnOptions(columns.transfer, true) + '</select></label></div>' +
     '</div></details>';
+  } else {
+    html += '<label class="field"><span>取り込み先のカード</span><select id="importAccount">' + accountOptions + '</select></label>';
+  }
 
   // --- プレビュー ---
   const result = convertImportRows();
   const totals = result.totals;
   // このファイルの明細の合計（明細書・ご利用明細の合計と、1円まで見くらべられるように）
+  // 取り込み先がカードで、基準日より前の明細があれば知らせる（登録時の未払い残高に入っているので、請求には数えない）
+  const targetCard = accountById[importState.accountId];
+  if (targetCard && targetCard.kind === 'card' && targetCard.openDate) {
+    const beforeOpen = result.ready.filter((transaction) => transaction.date < targetCard.openDate).length;
+    if (beforeOpen > 0) {
+      html += '<p class="hint" style="margin-bottom:8px">' + escapeHtml(targetCard.name) + 'の基準日（' + formatShortDate(targetCard.openDate) + '）より前の ' + beforeOpen +
+        '件は、登録したときの未払い残高に入っているので、カードの請求には数えません（家計簿の支出には入ります）。</p>';
+    }
+  }
   html += '<div class="import-summary">' +
-    '<p class="small muted">このファイルの明細（明細書の合計と見くらべてください）</p>' +
+    (isPdf ? '<p class="small muted">読んだ明細のご利用金額（分割は、全部の回を足した金額）</p>'
+      : '<p class="small muted">このファイルの明細（明細書の合計と見くらべてください）</p>') +
     '<div class="import-totals">' +
     '<div><span class="small muted">支出 ' + totals.expenseCount + '件</span><strong class="num">' + formatYen(totals.expense) + '</strong></div>' +
     '<div><span class="small muted">収入・返金 ' + totals.incomeCount + '件</span><strong class="num">' + formatYen(totals.income) + '</strong></div>' +
     '<div><span class="small muted">差し引き（支出−収入）</span><strong class="num">' + formatYen(totals.expense - totals.income) + '</strong></div>' +
     '</div>' +
-    importTotalCheckHtml(statementTotalCheck(result)) +
+    (isPdf ? pdfImportCheckHtml(importState.pdfStatement) : importTotalCheckHtml(statementTotalCheck(result))) +
     '<p class="small"><strong>' + result.ready.length + '件</strong>を取り込みます' +
     (result.duplicates ? ' · すでにある ' + result.duplicates + '件は飛ばします（重複）' : '') +
     (result.transfers ? ' · 振替 ' + result.transfers + '件は飛ばします' : '') + '</p>';
@@ -717,12 +759,14 @@ function renderImport() {
     html += '</ul></details>';
   }
   html += '</div>';
-  html += '<div class="preview-table"><table class="data"><thead><tr><th>日付</th><th>内容</th><th>金額</th><th>分類</th></tr></thead><tbody>';
+  // 見本の表は3つの列（日付・内容と分類・金額）。スマホのせまい画面でも横にはみ出さないように、分類は内容の下に小さく出す
+  html += '<div class="preview-table"><table class="data"><thead><tr><th>日付</th><th>内容・分類</th><th>金額</th></tr></thead><tbody>';
   for (const transaction of result.ready.slice(0, 8)) {
     const category = CATEGORY_BY_ID[transaction.category];
-    html += '<tr><td>' + transaction.date + '</td><td style="text-align:left; max-width:14em; overflow:hidden; text-overflow:ellipsis">' + escapeHtml(transaction.description) + '</td>' +
-      '<td class="num">' + (transaction.type === 'expense' ? formatYen(-transaction.amount) : formatYen(transaction.amount, { showPlus: true })) + '</td>' +
-      '<td style="text-align:left">' + escapeHtml((category ? category.name : '') + ' / ' + (transaction.sub || '')) + '</td></tr>';
+    html += '<tr><td class="preview-date">' + transaction.date.slice(2).replace(/-/g, '/') + '</td>' +
+      '<td class="preview-desc"><span>' + escapeHtml(transaction.description) + '</span>' +
+      '<span class="small muted">' + escapeHtml((category ? category.name : '') + ' / ' + (transaction.sub || '')) + '</span></td>' +
+      '<td class="num">' + (transaction.type === 'expense' ? formatYen(-transaction.amount) : formatYen(transaction.amount, { showPlus: true })) + '</td></tr>';
   }
   html += '</tbody></table></div>';
   html += '<div class="row-gap" style="justify-content:flex-end">' +
@@ -738,10 +782,13 @@ function renderImport() {
       renderImport();
     });
   }
-  findOne('#importHasHeader').addEventListener('change', (event) => {
-    importState.hasHeader = event.target.checked;
-    renderImport();
-  });
+  const headerBox = findOne('#importHasHeader');
+  if (headerBox) {
+    headerBox.addEventListener('change', (event) => {
+      importState.hasHeader = event.target.checked;
+      renderImport();
+    });
+  }
   for (const radio of findAll('input[name="importAmountMode"]', body)) {
     radio.addEventListener('change', () => {
       importState.amountMode = radio.value;
@@ -838,8 +885,27 @@ function importTotalCheckHtml(check) {
   return '';
 }
 
-/** ファイルを読んで、列の意味を推測する */
+/** PDF で読んだ明細書の合計との照合を、1行で出す（17b の pdfStatementCheck の結果） */
+function pdfImportCheckHtml(pdf) {
+  const check = pdf.check;
+  const what = pdf.company === 'epos' ? '今回のお支払い（1回払い＋分割の今月分）の合計' : '明細書の合計';
+  if (check.status === 'match') {
+    return '<p>' + statusChipHtml('good', what + '（' + formatYen(check.statementTotal) + '）と1円まで一致') + '</p>';
+  }
+  if (check.status === 'mismatch') {
+    return '<p>' + statusChipHtml('over', what + 'は ' + formatYen(check.statementTotal) + '、読んだ分は ' + formatYen(check.computed) + '（差 ' + formatYen(check.difference) + '）') + '</p>' +
+      '<p class="hint">読めなかった行があるかもしれません。取り込んだあと、カード画面で請求を確かめてください。</p>';
+  }
+  return '<p class="hint">明細書の合計が見つからないので、1円まで合っているかは確かめられませんでした。</p>';
+}
+
+/** ファイルを読んで、列の意味を推測する（PDF なら 17b-pdf-statement.js で読む） */
 function readImportFile(file) {
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    readPdfImportFile(file);
+    return;
+  }
+  resetImportSource();
   const reader = new FileReader();
   reader.onload = () => {
     const text = decodeCsvBytes(reader.result);
@@ -1112,6 +1178,18 @@ function convertCsvRows(rows, settings, existingTransactions, accounts) {
       include: cellOf(row, 'include') !== '0',
       createdAt: Date.now() + rowIndex,
     };
+    // PDF の明細書から読んだ支払い方法（分割・リボなど）。カードに取り込むときだけ使う
+    const extra = settings.rowExtras ? settings.rowExtras[rowIndex] : null;
+    const targetAccount = accountList.find((account) => account.id === accountId);
+    if (extra && type === 'expense' && targetAccount && targetAccount.kind === 'card' && PAYMENT_METHODS[extra.payMethod] && extra.payMethod !== 'once') {
+      transaction.payMethod = extra.payMethod;
+      if (extra.payMethod === 'installment') {
+        transaction.installments = extra.installments || 3;
+        if (extra.installmentSchedule) {
+          transaction.installmentSchedule = extra.installmentSchedule.map((item) => ({ month: item.month, amount: item.amount }));
+        }
+      }
+    }
 
     // 明細の合計（重複もふくめて、このファイルにある分すべて）
     if (type === 'expense') {
@@ -1219,12 +1297,53 @@ function runImport() {
   appState.profile.settings.lastImport = { id: importId, count: result.ready.length, fileName: importState.fileName, at: todayText() };
   putManyTransactions(result.ready);
   saveProfile();
-  findOne('#importDialog').close();
-  let message = result.ready.length + '件を取り込みました' + (appState.isSample ? '（サンプル表示中のため保存はされません）' : '');
-  // 月の支払い金額を手入力していたカードに明細が入ったら、仮を消す（相殺）よう知らせる
-  const offsetCards = cardsToOffset(result.ready);
-  if (offsetCards.length > 0) {
-    message += '。カード画面で、仮の入力と明細を比べて仮を消してください';
+  const message = result.ready.length + '件を取り込みました' + (appState.isSample ? '（サンプル表示中のため保存はされません）' : '');
+  // 月の支払い金額を手入力していた（仮の）カードに明細が入って、二重になったら、その場で「仮を消しますか」と聞く
+  const cardIds = [...new Set(result.ready.map((transaction) => transaction.account))];
+  const overlaps = overlappingManualBills(cardIds);
+  if (overlaps.length > 0) {
+    importState.step = 'offset';
+    importState.importedMessage = message;
+    importState.offsetIds = overlaps.map((item) => item.entry.id);
+    renderImport();
+    return;
   }
+  findOne('#importDialog').close();
   showToast(message);
+}
+
+/**
+ * 取り込みのあとの「仮を消しますか」の画面（明細と二重になった仮の一覧と、確認の箱）。
+ * 明細が月の途中までしかないときは、仮を残してもよい（カード画面で、あとからでも消せる）。
+ */
+function importOffsetHtml() {
+  const items = overlappingManualBills().filter((item) => importState.offsetIds.includes(item.entry.id));
+  let html = '<p><strong>' + escapeHtml(importState.importedMessage) + '</strong></p>';
+  html += '<p class="small" style="margin-top:8px">次の「仮」（月の合計だけ入れた支払い予定）は、取り込んだ明細と同じ支払いなので、二重に数えています。</p>';
+  html += '<ul class="plain-list">';
+  for (const item of items) {
+    html += '<li><span class="grow"><span>' + escapeHtml(item.account.name) + ' ' + formatMonthText(item.entry.billMonth) + '払い</span>' +
+      '<span class="small muted">仮 ' + formatYen(item.check.manualAmount) + ' ／ 取り込んだ明細 ' + formatYen(item.check.detailAmount) + '（' + item.check.detailCount + '件）</span></span></li>';
+  }
+  html += '</ul>';
+  html += confirmBoxHtml('仮を消すと、明細だけになります（取り込んだ明細は消えません）。明細がまだ月の途中までなら、仮は残しておいてもかまいません（カード画面で、あとからでも消せます）。',
+    '仮を消す（' + items.length + '件）', 'import-offset-yes', 'import-offset-no', { style: 'margin-top:12px' });
+  return html;
+}
+
+/** 「仮を消す」が押されたとき: 二重になっていた仮を消して、取り込みのダイアログを閉じる */
+function deleteOffsetManualBills() {
+  const ids = new Set(importState.offsetIds);
+  const changedMonths = deleteTransactionsWhere((transaction) => transaction.manualBill && ids.has(transaction.id));
+  if (changedMonths.length > 0) {
+    afterDataChange(changedMonths, false);
+  }
+  findOne('#importDialog').close();
+  showToast(importState.importedMessage + '。仮を ' + ids.size + '件 消しました');
+}
+
+/** 「やめる」が押されたとき: 仮は残して閉じる */
+function keepOffsetManualBills() {
+  findOne('#importDialog').close();
+  showToast(importState.importedMessage + '。仮は残しました（カード画面で消せます）');
 }

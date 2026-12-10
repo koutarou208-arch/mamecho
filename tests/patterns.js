@@ -443,6 +443,22 @@ const PATTERN_STORES = ['スーパーまるまる', 'コンビニ', 'ドラッ�
 const PATTERN_TRICKY_TEXTS = ['a,b', '"引用"', '改行\nあり', '🐱ねこ', '＝ぜんかく', '=1+1', '+81', '-マイナス', '@あっと', 'タブ\tあり', '\'クォート', '  前後に空白  '];
 
 /** 乱数で家計簿を1つつくる */
+/**
+ * 明細書の形の分割の予定を作る（1回目に端数、あとは同じ金額。足すと金額）。
+ *   firstMonth … 1回目の支払い月  extra … 予定に足すずれ（0 なら金額ぴったり。1 ならわざと合わない予定）
+ */
+function makeInstallmentScheduleForTest(record, firstMonth, extra) {
+  const count = record.installments;
+  const each = Math.floor(record.amount / count);
+  const schedule = [];
+  let month = firstMonth;
+  for (let number = 0; number < count; number++) {
+    schedule.push({ month: month, amount: number === 0 ? record.amount - each * (count - 1) + extra : each });
+    month = addMonths(month, 1);
+  }
+  return schedule;
+}
+
 function makeRandomLedgerForTest(random, index) {
   const accounts = [
     { id: 'L-bank', name: 'ヒミツ銀行' + index, kind: 'bank', opening: random.int(0, 2000000), openDate: '2026-01-01' },
@@ -475,9 +491,14 @@ function makeRandomLedgerForTest(random, index) {
     if (kind <= 40) {
       const card = random.pick(cards);
       const company = cardSettings(card).company;
-      records.push({ ...base, type: 'expense', amount: random.int(1, 300000), account: card.id, category: expenseCategory.id,
+      const cardRecord = { ...base, type: 'expense', amount: random.int(1, 300000), account: card.id, category: expenseCategory.id,
         sub: random.pick(expenseCategory.subs), description: store, payMethod: random.pick(company.methods),
-        installments: random.pick(INSTALLMENT_COUNTS), skipMonths: random.int(1, 6) });
+        installments: random.pick(INSTALLMENT_COUNTS), skipMonths: random.int(1, 6) };
+      // 明細書（PDF）から取り込んだ分割のように、月ごとの予定を付ける（1割は、わざと合わない予定にする）
+      if (cardRecord.payMethod === 'installment' && cardRecord.amount >= cardRecord.installments && random.chance(0.4)) {
+        cardRecord.installmentSchedule = makeInstallmentScheduleForTest(cardRecord, billingMonthOf(cardRecord.date, cardSettings(card)), random.chance(0.1) ? 1 : 0);
+      }
+      records.push(cardRecord);
     } else if (kind <= 45) {
       records.push({ ...base, type: 'income', amount: random.int(1, 30000), account: random.pick(cards).id, category: 'otherIn', sub: '未分類', description: '返品 ' + store });
     } else if (kind <= 65) {
@@ -510,7 +531,7 @@ function runLedgerPatternTests() {
   const LEDGER_COUNT = 300;
 
   const billMath = startRule('家計簿: カードの請求1回ごとに 合計 = 元金 + 手数料 = 明細の合計');
-  const conserve = startRule('家計簿: カードの請求の元金を全部足すと、カードで使った額 − 返金 + 手入力 + 登録時の借金');
+  const conserve = startRule('家計簿: カードの請求の元金を全部足すと、基準日からカードで使った額 − 返金 + 手入力 + 登録時の借金');
   const partition = startRule('家計簿: カードの請求は「これから」「支払日を過ぎて未記録」「記録済み」「0円以下」にもれなく分かれる');
   const breakdown = startRule('家計簿: 数字の点検の内訳を全部足すと、これから払う金額の合計');
   const aiBills = startRule('家計簿: Claude 用のカードの予定を全部足すと「これから払う合計」');
@@ -519,6 +540,7 @@ function runLedgerPatternTests() {
   const drill = startRule('家計簿: 中項目を開いたときの明細を足すと、中項目の金額');
   const balances = startRule('家計簿: 残高は、前の日の残高 + その日の入出金（どの口座・どの日でも）');
   const assetChange = startRule('家計簿: 総資産の増減の内訳を足すと、総資産の差（種類ごとでも口座ごとでも。どの期間でも）');
+  const scheduleRule = startRule('家計簿: 明細書の予定がある分割は、予定の月に予定の金額がそのまま入る（合わない予定は使わず、ふつうの計算）');
   const yearRule = startRule('家計簿: 1年で稼いだお金 = 月ごとの合計 = 内訳の合計 ＋ 投資の損益、予定は今日より先の分（どの年・どの日でも）');
   const projectionGap = startRule('家計簿: 見込みと実際のずれ = 見込みのあとにふえた記録の合計（どの月・どの日付の記録でも）');
   const noFalseAlarm = startRule('家計簿: ふつうの記録だけなら、数字の点検はまちがいを知らせない');
@@ -547,9 +569,32 @@ function runLedgerPatternTests() {
       }
       recordRule(billMath, mathProblem === '', () => label + ' ' + card.id + ' ' + mathProblem);
 
+      // 明細書の予定がある分割: 予定の月の請求に、その記録の分が予定の金額でそのまま入っている（手数料なし）。
+      // 予定が金額と合わないものは予定を使わず、ふつうの計算（予定の月・金額とはかぎらない）
+      for (const record of transactionsOfAccount(card.id)) {
+        if (!record.installmentSchedule || record.type !== 'expense' || effectivePayMethod(record, settings) !== 'installment') {
+          continue;
+        }
+        const usable = fixedInstallmentSchedule(record) !== null;
+        let scheduledOk = true;
+        if (usable) {
+          for (const item of record.installmentSchedule) {
+            const bill = bills.find((entry) => entry.month === item.month);
+            const parts = bill ? bill.details.filter((detail) => detail.transaction === record) : [];
+            if (!(parts.length === 1 && parts[0].principal === item.amount && parts[0].fee === 0)) {
+              scheduledOk = false;
+            }
+          }
+        }
+        const scheduleTotal = record.installmentSchedule.reduce((sum, item) => sum + item.amount, 0);
+        recordRule(scheduleRule, usable === (scheduleTotal === record.amount) && scheduledOk,
+          () => label + ' ' + record.id + ' 金額 ' + record.amount + ' 予定の合計 ' + scheduleTotal + ' 使える ' + usable);
+      }
+
       let expected = Number(card.opening) < 0 ? -Number(card.opening) : 0;
       for (const record of allTransactions) {
-        if (record.account !== card.id) {
+        // 基準日より前の記録は、登録時の残高に入っているとみなして、請求には入れない（残高の計算と同じ決まり）
+        if (record.account !== card.id || record.date < card.openDate) {
           continue;
         }
         if (record.manualBill) {
@@ -786,7 +831,7 @@ function runLedgerPatternTests() {
       }
     }
   }
-  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, yearRule, projectionGap, noFalseAlarm, faults, summary, backup, csv, csvTwice]) {
+  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, backup, csv, csvTwice]) {
     finishRule(rule);
   }
   restoreGlobalsForTest(saved);

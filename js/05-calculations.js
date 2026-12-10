@@ -35,8 +35,11 @@
 
 let allTransactions = []; // すべての入出金（新しい順）
 let accountById = {};     // 口座のidから口座を探す早見表
+// 「仮」と明細が二重になっている仮の id（06 の overlappingManualBillIds が作って覚える。データが変わったら作り直す）
+let manualOverlapCache = null;
 
 function rebuildIndexes() {
+  manualOverlapCache = null; // データが変わったので、二重の仮は数え直す
   allTransactions = [];
   for (const month of Object.keys(appState.monthly)) {
     for (const transaction of appState.monthly[month]) {
@@ -1142,7 +1145,7 @@ function recurringTypeOf(rule) {
  */
 function copyForNewRecord(transaction, today) {
   const copy = { ...transaction, date: today };
-  for (const key of ['id', 'createdAt', 'recurringId', 'billMonth', 'imported', 'importId', 'manualBill', 'dateFixed', 'paidCard']) {
+  for (const key of ['id', 'createdAt', 'recurringId', 'billMonth', 'imported', 'importId', 'manualBill', 'dateFixed', 'paidCard', 'installmentSchedule']) {
     delete copy[key];
   }
   return copy;

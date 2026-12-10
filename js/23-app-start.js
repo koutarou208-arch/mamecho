@@ -107,6 +107,7 @@ function fillIcons(container) {
    =========================================================== */
 
 function renderApp() {
+  manualOverlapCache = null; // 二重の仮は、描くたびに数え直す（カードの設定を変えたときなども正しくなるように。06）
   renderNavigation();
   // スマホの浮かぶ「記録する」ボタンは、家計簿を開いているときだけ出す（ロック中・読み込み中は出さない）
   const canRecord = !appState.locked && Boolean(appState.profile);
@@ -523,10 +524,12 @@ const ACTIONS = {
   // --- 取り込み・書き出し ---
   'open-import': () => openImportDialog(),
   'import-back': () => {
-    importState.step = 'choose';
+    resetImportSource(); // 17-csv-and-backup.js
     renderImport();
   },
   'import-run': () => runImport(),
+  'import-offset-yes': () => deleteOffsetManualBills(), // 17-csv-and-backup.js（取り込みのあと、二重の仮を消す）
+  'import-offset-no': () => keepOffsetManualBills(),
   'export-csv': () => exportCsv(),
   'export-backup': () => exportBackup(),
   'show-backup-text': () => showBackupText(),

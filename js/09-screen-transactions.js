@@ -242,6 +242,11 @@ function transactionRowHtml(transaction, options) {
     amountText = formatYen(transaction.amount, { showPlus: true });
   }
 
+  // 「仮」の支出で、同じ支払い月の明細がもう入っているもの: 二重に数えているので知らせる（06 の overlappingManualBillIds）
+  if (transaction.manualBill && overlappingManualBillIds().has(transaction.id)) {
+    tags += '<span class="tag warn">明細と二重</span>';
+  }
+
   const excludedClass = transaction.include === false ? ' excluded' : '';
   return '<button type="button" class="tx' + excludedClass + '" data-action="edit-transaction" data-id="' + escapeHtml(transaction.id) + '">' +
     '<span class="mark ' + markClass + '" aria-hidden="true">' + escapeHtml(markText) + '</span>' +

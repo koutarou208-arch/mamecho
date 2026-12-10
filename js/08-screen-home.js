@@ -329,6 +329,19 @@ function homeMonthCardHtml(period) {
     }
   }
 
+  // 「仮」と明細の二重（この期間の支出に入っている仮だけ）。押すとそのカードのところへ
+  const periodRangeForOverlap = periodRange(period);
+  const overlaps = overlappingManualBills().filter((item) => item.entry.date >= periodRangeForOverlap.start && item.entry.date < periodRangeForOverlap.end);
+  if (overlaps.length > 0) {
+    let overlapTotal = 0;
+    for (const item of overlaps) {
+      overlapTotal = overlapTotal + item.check.manualAmount;
+    }
+    html += '<div class="overlap-line">' + statusChipHtml('warn', '二重') +
+      '<span class="small">「仮」' + overlaps.length + '件（' + formatYen(overlapTotal) + '）が、取り込んだ明細と重なっています</span>' +
+      '<button type="button" class="link-btn" data-action="go-card" data-id="' + escapeHtml(overlaps[0].account.id) + '">直す</button></div>';
+  }
+
   html += '</section>';
   return html;
 }
