@@ -23,6 +23,7 @@
    =========================================================== */
 
 const ORGANIZE_MAX_ACTIONS = 60;      // 1回の整理で直す、いちばん多い数（多いと、元に戻すための記録が大きくなる）
+const ORGANIZE_LOG_BYTES = 60000;     // 元に戻すために覚える形の大きさの上限（バイト。設定と一緒に保存するので、Claude 版の保存の上限 256KB をこえないように）
 const ORGANIZE_RECORD_BYTES = 170000; // Claude に渡す記録の大きさの上限（バイト。Claude に渡せるのは全部で 256KB まで）
 const ORGANIZE_HINT_LIMIT = 120;      // 「二重かも」などの候補を、種類ごとに渡すいちばん多い数
 const ORGANIZE_NEAR_DAYS = 3;         // 手入力と取り込みを「同じ買い物かも」とみる、日付のずれ（日）
@@ -639,6 +640,15 @@ function planOrganizeMerge(action, record, request, current, touched, why) {
   return { plans: plans, touch: [record.id, keep.id] };
 }
 
+/** 直し方の大きさ（バイト）。元に戻すために覚える「直す前」と「直したあと」の形と、理由の文 */
+function organizePlansSize(plans) {
+  let size = 0;
+  for (const plan of plans) {
+    size += utf8Size(JSON.stringify(plan.before) || '') + utf8Size(JSON.stringify(plan.after) || '') + utf8Size(plan.why || '');
+  }
+  return size;
+}
+
 /**
  * Claude の答え（直し方の一覧）を1つずつ確かめて、実際に行う直しの一覧にする（データはまだ変えない）。
  *   answer  … Claude の答え（{ message, actions: [...] }）
@@ -666,6 +676,7 @@ function planOrganizeActions(answer, request, monthly) {
   const touched = new Set();
   const usedBills = new Set(); // この整理で、引き落としにした請求（同じ請求を2回使わない）
   let acceptedCount = 0;
+  let usedBytes = 0;           // 元に戻すために覚える形の大きさ（バイト）
   for (const action of actions) {
     if (acceptedCount >= ORGANIZE_MAX_ACTIONS) {
       rejected.push({ action: action, reason: '1回で直せる数をこえた' });
@@ -693,6 +704,13 @@ function planOrganizeActions(answer, request, monthly) {
       rejected.push({ action: action, reason: result.reason });
       continue;
     }
+    // 元に戻すために覚える形が大きくなりすぎないように（メモがとても長い記録など）
+    const size = organizePlansSize(result.plans);
+    if (usedBytes + size > ORGANIZE_LOG_BYTES) {
+      rejected.push({ action: action, reason: '1回で直せる数をこえた' });
+      continue;
+    }
+    usedBytes = usedBytes + size;
     acceptedCount = acceptedCount + 1;
     for (const id of result.touch) {
       touched.add(id);

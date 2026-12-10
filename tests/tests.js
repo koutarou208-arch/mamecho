@@ -1738,6 +1738,19 @@ same('整理: 同じ id の写しは、Claude の答えがなくても1つにす
 undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
 same('元に戻す: 写しも戻る', duplicateRecordGroups(appState.monthly).length, 1);
 
+// メモがとても長い記録: 元に戻すために覚える形が大きくなりすぎる直しはしない（設定と一緒に保存できる大きさにする）
+installOrganizeLedgerForTest();
+findRecordIn(appState.monthly, 'o3').memo = 'ながいメモ'.repeat(5000);
+rebuildIndexes();
+const longMemoRequestForTest = buildOrganizeRequest('2026-12-30', '整理して');
+const longMemoPlanForTest = planOrganizeActions({ actions: [
+  { do: 'edit', ref: organizeRefForTest(longMemoRequestForTest, 'o3'), category: 'food', sub: 'カフェ' },
+  { do: 'delete', ref: organizeRefForTest(longMemoRequestForTest, 'o5') },
+] }, longMemoRequestForTest, appState.monthly);
+same('整理: 元に戻すための形が大きすぎる直しはしない（ほかは直す）',
+  longMemoPlanForTest.plans.map((plan) => plan.kind + ':' + plan.id).join(',') + ' / ' + longMemoPlanForTest.rejected.map((item) => item.reason).join(','),
+  'delete:o5 / 1回で直せる数をこえた');
+
 // 記録がとても多いとき: 新しい月から、Claude に送れる大きさまで（月の途中では切らない）
 appState.monthly = {};
 for (let number = 0; number < 6000; number++) {

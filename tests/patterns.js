@@ -861,6 +861,9 @@ function runLedgerPatternTests() {
     if (organized.changes.filter((change) => change.kind !== 'copy').length > ORGANIZE_MAX_ACTIONS * 2 || /店[0-9a-z]{6}|\br\d+\b/.test(organized.reply)) {
       organizeProblems.push('直した数か会話の文がおかしい');
     }
+    if (organizePlansSize(organized.changes.filter((change) => change.kind !== 'copy')) > ORGANIZE_LOG_BYTES) {
+      organizeProblems.push('元に戻すための形が大きすぎる');
+    }
     if (organized.changes.length > 0) {
       undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
     }
