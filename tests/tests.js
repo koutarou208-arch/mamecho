@@ -1741,6 +1741,31 @@ same('整理: 同じ id の写しは、Claude の答えがなくても1つにす
 undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
 same('元に戻す: 写しも戻る', duplicateRecordGroups(appState.monthly).length, 1);
 
+// ホーム画面のアプリ: 整理用の文をコピーして Claude のアプリに貼り、Claude の答えを貼り戻して直す
+installOrganizeLedgerForTest();
+const copyTextForTest = organizeCopyText('2026-12-30');
+const copyCodeForTest = (copyTextForTest.match(/確認の番号: (\S+)/) || [])[1] || '';
+check('コピーで整理: 文に口座の名前・お店の名前・メモが入らない',
+  !/ヒミツ銀行|ないしょ|わたしのエポス|ひみつのカフェ|ﾋﾐﾂ|だれにも言わない|ひみつ商事/.test(copyTextForTest) && /^2026-12-30-[0-9a-z]{6}$/.test(copyCodeForTest));
+const copyRequestRefsForTest = buildOrganizeRequest('2026-12-30', '家計簿を整理して');
+const pastedAnswerForTest = 'はい、整理しました。\n```json\n' + JSON.stringify({ check: copyCodeForTest, message: '・二重を消しました', actions: [
+  { do: 'delete', ref: organizeRefForTest(copyRequestRefsForTest, 'o5'), why: '同じ記録' },
+] }) + '\n```\nほかに気になる点はありません。';
+check('コピーで整理: 答えの前後に文があっても読める', readPastedOrganizeAnswer(pastedAnswerForTest) !== null && readPastedOrganizeAnswer('ただの文') === null);
+const beforePasteForTest = organizeLedgerTextForTest();
+const wrongCodeResultForTest = applyPastedOrganizeAnswer(pastedAnswerForTest.replace(copyCodeForTest, '2026-12-30-zzzzzz'));
+check('コピーで整理: 確認の番号がちがえば直さない', !wrongCodeResultForTest.ok && organizeLedgerTextForTest() === beforePasteForTest);
+check('コピーで整理: 読めない答えは直さない', !applyPastedOrganizeAnswer('{こわれた').ok && !applyPastedOrganizeAnswer('{"message":"x","actions":[]}').ok);
+findRecordIn(appState.monthly, 'o7').amount = 300001;
+rebuildIndexes();
+check('コピーで整理: コピーしたあとに家計簿が変わったら直さない', !applyPastedOrganizeAnswer(pastedAnswerForTest).ok);
+installOrganizeLedgerForTest();
+const pasteResultForTest = applyPastedOrganizeAnswer(pastedAnswerForTest);
+check('コピーで整理: 番号が合えば、次の日に貼っても直す（元に戻せる）', pasteResultForTest.ok && findRecordIn(appState.monthly, 'o5') === null &&
+  appState.profile.organize.changes.length === 1 && pasteResultForTest.reply.startsWith('・二重を消しました\n→ 消した 1件'));
+undoOrganizeChanges(appState.monthly, appState.profile.organize.changes);
+check('コピーで整理: 元に戻すと同じ', organizeLedgerTextForTest() === beforePasteForTest);
+
 // メモがとても長い記録: 元に戻すために覚える形が大きくなりすぎる直しはしない（設定と一緒に保存できる大きさにする）
 installOrganizeLedgerForTest();
 findRecordIn(appState.monthly, 'o3').memo = 'ながいメモ'.repeat(5000);

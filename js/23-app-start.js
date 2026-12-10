@@ -703,6 +703,9 @@ const ACTIONS = {
   'organize-now': () => organizeFromButton(),
   'organize-undo': () => undoOrganize(),
   'organize-close': () => closeOrganizeResult(),
+  'organize-copy-open': () => openOrganizeCopy(),
+  'organize-paste-open': () => openOrganizePaste(),
+  'organize-paste-apply': () => applyOrganizePaste(),
 
   // --- ダイアログ ---
   'close-dialog': (button) => button.closest('dialog').close(),

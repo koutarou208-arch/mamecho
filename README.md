@@ -54,7 +54,7 @@ mamecho/
    ├─ 17-csv-and-backup.js …… 【機能】CSVの取り込み・書き出し、バックアップ
    ├─ 17b-pdf-statement.js …… 【機能】カードの明細書（PDF）を読んで、17 の取り込みに渡す
    ├─ 18-ai-features.js ……… 【機能】レシート読み取り、Claude と話す（月のまとめ・会話）、Claude 用のまとめのコピー
-   ├─ 18b-ai-organize.js …… 【機能】「整理して」: Claude が二重などを直す（名前は記号にして渡す）、元に戻す
+   ├─ 18b-ai-organize.js …… 【機能】「整理して」: Claude が二重などを直す（名前は記号にして渡す）、元に戻す。ホーム画面のアプリはコピーと貼り付けで
    ├─ 19-sample-data.js ……… 【機能】お試し用のサンプルデータ
    ├─ 20-rules-alerts.js …… 【機能】制度変更のお知らせ、不具合の報告文
    ├─ 21-encryption-lock.js 【機能】暗号化ロック（パスフレーズ）

@@ -457,12 +457,13 @@ function settingsNumberCheckCardHtml() {
     }
     html += '</ul>';
     // Claude 版なら、Claude にまとめて直してもらえる（確認なし・あとで元に戻せる。18b-ai-organize.js）
-    if (sampleFeature) {
-      html += '<div class="row-gap" style="margin-top:12px"><button type="button" class="btn primary" data-action="organize-now">Claude に整理してもらう</button>' +
-        tipButtonHtml('tip-organize-now') + '</div>' +
-        tipTextHtml('tip-organize-now', '「Claude と話す」に移って、Claude が二重の記録などをまとめて直します（確認は出しません）。' +
-          'Claude には記録1件ずつの日付・金額・カテゴリを渡します（口座とお店は記号。メモは渡しません）。直したあと「元に戻す」で戻せます。');
-    }
+    // ホーム画面のアプリは、コピーして Claude のアプリに貼るやり方（18b の openOrganizeCopy）
+    html += '<div class="row-gap" style="margin-top:12px"><button type="button" class="btn primary" data-action="organize-now">Claude に整理してもらう</button>' +
+      tipButtonHtml('tip-organize-now') + '</div>' +
+      tipTextHtml('tip-organize-now', (sampleFeature
+        ? '「Claude と話す」に移って、Claude が二重の記録などをまとめて直します（確認は出しません）。'
+        : '整理用の文をコピーして Claude のアプリに貼り、Claude の答えを「Claude の答えを貼る」に貼ると、二重の記録などをまとめて直します（確認は出しません）。') +
+        'Claude には記録1件ずつの日付・金額・カテゴリを渡します（口座とお店は記号。メモは渡しません）。直したあと「元に戻す」で戻せます。');
   }
 
   // カードごとの「これから払う金額」の内訳（どの行が多いかで、原因が分かる）

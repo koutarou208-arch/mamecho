@@ -823,7 +823,7 @@ function organizeSafeText(text, codes) {
  * 保存と描き直しはしない（呼ぶ側が afterDataChange する）。
  * 返す形: { changedMonths, changes: 行った直しの記録, rejected: 直さなかった数, reply: 会話に出す文 }
  */
-function runOrganizeAnswer(answer, request, userText, today) {
+function runOrganizeAnswer(answer, request, userText, today, resultPlace) {
   // 同じ id の写し（前の版の不具合で入ったもの）を、先に1つにする
   const copies = [];
   const changedMonths = new Set(removeDuplicateCopies(appState.monthly, copies));
@@ -855,7 +855,7 @@ function runOrganizeAnswer(answer, request, userText, today) {
 
   const message = answer && typeof answer === 'object' && !Array.isArray(answer) ? String(answer.message || '').slice(0, 600) : '';
   let reply = organizeSafeText(message, request.codes).trim();
-  reply += (reply ? '\n' : '') + '→ ' + (changes.length > 0 ? organizeCountWords(changes) + '（下の「整理の結果」で見られます。「元に戻す」で戻せます）' : '直したものはありません');
+  reply += (reply ? '\n' : '') + '→ ' + (changes.length > 0 ? organizeCountWords(changes) + '（' + (resultPlace || '下の「整理の結果」') + 'で見られます。「元に戻す」で戻せます）' : '直したものはありません');
   if (planned.rejected.length > 0) {
     reply += '\n（' + planned.rejected.length + '件は、アプリの決まりに合わないので直しませんでした）';
   }
@@ -881,6 +881,70 @@ function organizeCountWords(changes) {
     parts.push('直した ' + edited + '件');
   }
   return parts.join('・');
+}
+
+
+/* ===========================================================
+   3b. ホーム画面のアプリ: コピーと貼り付けで整理する（アプリから Claude には送らない）
+   -----------------------------------------------------------
+   ① 「整理用の文をコピー」で、上と同じ名前なしの文に「確認の番号」をそえてコピーする
+   ② 利用者が Claude のアプリに貼り、Claude の答え（JSON）をコピーする
+   ③ 「Claude の答えを貼る」に貼ると、確認の番号を確かめてから、上と同じしくみで直す
+      （確認の番号は「コピーした日」と「文の指紋」。家計簿がコピーしたときと変わっていたら直さない）
+   =========================================================== */
+
+const ORGANIZE_COPY_REQUEST = '家計簿を整理して'; // コピーで整理するときの、利用者のことば（決まった文）
+
+/** 確認の番号（例: 2026-12-30-ab12cd）。コピーした日と、送った文の指紋 */
+function organizeCheckCode(prompt, today) {
+  return today + '-' + shortFingerprint(prompt);
+}
+
+/** Claude のアプリに貼る文（名前なしの家計簿と、確認の番号） */
+function organizeCopyText(today) {
+  const request = buildOrganizeRequest(today, ORGANIZE_COPY_REQUEST);
+  const code = organizeCheckCode(request.prompt, today);
+  return request.prompt + '\n\n■ 確認の番号: ' + code + '\n' +
+    '返す JSON の "check" に、この番号をそのまま入れてください（例: {"check":"' + code + '","message":"…","actions":[…]}）。' +
+    'あなたの答えは、利用者がコピーしてアプリに貼り戻します。JSON のほかは書かないでください。';
+}
+
+/** 貼られた Claude の答えから JSON を取り出す（前後の文や ``` があってもよい）。読めなければ null */
+function readPastedOrganizeAnswer(text) {
+  const plain = String(text || '');
+  const start = plain.indexOf('{');
+  const end = plain.lastIndexOf('}');
+  if (start < 0 || end <= start) {
+    return null;
+  }
+  try {
+    const answer = JSON.parse(plain.slice(start, end + 1));
+    return answer && typeof answer === 'object' && !Array.isArray(answer) ? answer : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * 貼られた Claude の答えで直す。
+ * 返す形: { ok: false, message: 利用者への文 } か { ok: true, reply, changedMonths }（保存と描き直しは呼ぶ側）
+ */
+function applyPastedOrganizeAnswer(text) {
+  const answer = readPastedOrganizeAnswer(text);
+  if (!answer) {
+    return { ok: false, message: 'Claude の答えを読み取れませんでした。Claude の答えを全部コピーして貼ってください。' };
+  }
+  const code = String(answer.check || '');
+  const codeParts = code.match(/^(\d{4}-\d{2}-\d{2})-[0-9a-z]{6}$/);
+  if (!codeParts) {
+    return { ok: false, message: '答えに確認の番号がありません。「整理用の文をコピー」からやり直してください。' };
+  }
+  const request = buildOrganizeRequest(codeParts[1], ORGANIZE_COPY_REQUEST);
+  if (organizeCheckCode(request.prompt, codeParts[1]) !== code) {
+    return { ok: false, message: 'コピーしたあとに家計簿が変わったので、直しませんでした。「整理用の文をコピー」からやり直してください。' };
+  }
+  const result = runOrganizeAnswer(answer, request, ORGANIZE_COPY_REQUEST, todayText(), '「Claude と話す」の「整理の結果」');
+  return { ok: true, reply: result.reply, changedMonths: result.changedMonths };
 }
 
 
@@ -959,7 +1023,65 @@ async function organizeWithClaude(text) {
 /** 数字の点検などの「Claude に整理してもらう」: 「Claude と話す」へ移ってから整理する */
 function organizeFromButton() {
   goToChat();
+  if (!sampleFeature) {
+    openOrganizeCopy(); // ホーム画面のアプリ: コピーして貼るやり方
+    return;
+  }
   organizeWithClaude('家計簿を整理して');
+}
+
+/** ホーム画面のアプリの「整理用の文をコピー」: 名前なしの文を出して、コピーできるようにする */
+function openOrganizeCopy() {
+  if (!appState.profile || appState.locked) {
+    return;
+  }
+  let text = '';
+  try {
+    text = organizeCopyText(todayText());
+  } catch (error) {
+    // 読めない記録があって文が作れなかった（記録の中身は、どこにも書き出さない）
+    showToast('家計簿を読み取れませんでした。設定の「数字の点検」で、こわれた記録がないか見てください。');
+    return;
+  }
+  findOne('#textDialogTitle').textContent = '整理用の文';
+  findOne('#textDialogHint').textContent = 'コピーして Claude のアプリに貼ってください。Claude の答えをコピーしたら、「Claude の答えを貼る」に貼ります（口座・お店の名前とメモは入っていません）';
+  const area = findOne('#textDialogContent');
+  area.readOnly = true;
+  area.value = text;
+  findOne('#textDialog').showModal();
+}
+
+/** ホーム画面のアプリの「Claude の答えを貼る」: 貼り付ける欄を出す */
+function openOrganizePaste() {
+  if (!appState.profile || appState.locked) {
+    return;
+  }
+  findOne('#importTitle').textContent = 'Claude の答えを貼る';
+  findOne('#importBody').innerHTML =
+    '<p>Claude の答えを、そのまま全部貼ってください。確認なしで直します（あとで「元に戻す」で戻せます）。</p>' +
+    '<textarea id="organizeAnswerText" rows="8" placeholder="ここに貼り付け"></textarea>' +
+    '<p class="form-error" id="organizePasteMessage" role="alert"></p>' +
+    '<div class="row-gap" style="margin-top:12px"><button type="button" class="btn primary" data-action="organize-paste-apply">直す</button>' +
+    '<button type="button" class="btn ghost" data-action="close-dialog">やめる</button></div>';
+  openImportDialogIfClosed();
+}
+
+/** 「直す」: 貼られた答えを確かめて直し、結果を出す */
+function applyOrganizePaste() {
+  const area = findOne('#organizeAnswerText');
+  if (!area || !appState.profile || appState.locked) {
+    return;
+  }
+  const result = applyPastedOrganizeAnswer(area.value);
+  if (!result.ok) {
+    findOne('#organizePasteMessage').textContent = result.message;
+    return;
+  }
+  afterDataChange(result.changedMonths, true); // 直した月と、元に戻すための記録を保存して、描き直す
+  findOne('#importTitle').textContent = '整理しました';
+  findOne('#importBody').innerHTML =
+    '<p class="organize-reply">' + escapeHtml(result.reply).replace(/\n/g, '<br>') + '</p>' +
+    '<div class="row-gap" style="margin-top:12px"><button type="button" class="btn primary" data-action="close-dialog">閉じる</button></div>';
 }
 
 /** 「元に戻す」 */

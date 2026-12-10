@@ -570,6 +570,16 @@ function aiChatCardHtml() {
         'コピーする前に中身を見て、消したいところは消せます。このアプリから外へは何も送りません（お金もかかりません）。') + '</div>';
     html += '<p>' + periodShortTitle(appState.period) + 'のまとめをコピーして、Claude のアプリに貼ると相談できます</p>';
     html += '<div class="row-gap" style="margin-top:10px"><button type="button" class="btn primary" data-action="open-claude-summary">Claude 用のまとめをコピー</button></div>';
+    // 二重などの整理も、コピーして貼るやり方でできる（18b-ai-organize.js）
+    html += '<div class="organize-copy"><div class="card-head"><h3>Claude に整理してもらう</h3>' + tipButtonHtml('tip-organize-copy') +
+      tipTextHtml('tip-organize-copy', '①「整理用の文をコピー」を押して、Claude のアプリに貼る ②Claude の答えをコピーして、「Claude の答えを貼る」に貼る。' +
+        '二重の記録・カードへの支払いの入れ方・マイナスの金額・未分類を、確認なしで直します。「元に戻す」で戻せます。' +
+        '文に入るのは記録1件ずつの日付・金額・カテゴリだけです（口座とお店は記号。メモは入りません）。') + '</div>';
+    html += '<p>二重の記録などを、Claude に直してもらえます</p>';
+    html += '<div class="row-gap" style="margin-top:10px"><button type="button" class="btn" data-action="organize-copy-open">整理用の文をコピー</button>' +
+      '<button type="button" class="btn" data-action="organize-paste-open">Claude の答えを貼る</button></div>';
+    html += organizeResultHtml();
+    html += '</div>';
     html += '</section>';
     return html;
   }

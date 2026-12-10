@@ -1361,6 +1361,10 @@ html { -webkit-tap-highlight-color: transparent; }
 .organize-result { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-2); }
 .organize-head { margin: 0; overflow-wrap: anywhere; }
 .organize-result details.more > summary { margin-top: 6px; }
+.organize-copy { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.organize-copy .card-head h3 { margin: 0; font-size: 15px; }
+.organize-copy .organize-result { margin: 12px 0 0; }
+.organize-reply { overflow-wrap: anywhere; line-height: 1.7; }
 .organize-list { margin: 6px 0 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
 .organize-result .row-gap { margin-top: 10px; }
 

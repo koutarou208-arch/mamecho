@@ -838,6 +838,18 @@ function runLedgerPatternTests() {
     const organizeLeaks = ledger.accounts.filter((account) => organizeRequest.prompt.includes(account.name)).map((account) => account.name)
       .concat(ledger.records.filter((record) => record.memo && organizeRequest.prompt.includes(record.memo)).map((record) => record.memo))
       .concat(organizeRecordLines.filter((line) => !/^(-|店[0-9a-z]{6}|仮\(\d{4}-\d{2}払い\)|カード引落\(\d{4}-\d{2}請求\)|カード手数料\(\d{4}-\d{2}請求\))$/.test(line.split('|')[6])));
+    // ホーム画面のアプリでコピーする文（同じ文＋確認の番号）にも、名前・メモが入らない
+    const organizeCopy = organizeCopyText(today);
+    for (const account of ledger.accounts) {
+      if (organizeCopy.includes(account.name)) {
+        organizeLeaks.push('コピーの文: ' + account.name);
+      }
+    }
+    for (const record of ledger.records) {
+      if (record.memo && organizeCopy.includes(record.memo)) {
+        organizeLeaks.push('コピーの文: ' + record.memo);
+      }
+    }
     const organizeBefore = organizeLedgerTextForTest();
     const organizeRecordCount = allTransactions.length;
     const hadMismatch = findNumberProblems(today).problems.some((problem) => problem.kind === 'calc-mismatch');
