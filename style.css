@@ -1415,3 +1415,15 @@ html.privacy-cover::after {
   .delta-button { min-height: 38px; }
   .notice-item a, .plain-list a.small { display: inline-block; padding: 8px 0 8px 12px; margin: -8px 0; } /* 横にははみ出させない */
 }
+
+/* 固定費を引いた1日予算。小さな画面では日付・名前と金額を折り返す。 */
+.day-plan { margin-top: 16px; padding: 12px 14px; background: var(--surface-2); border-radius: 12px; overflow-wrap: anywhere; }
+.day-plan-row, .day-plan-try { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.day-plan > .day-plan-row { margin-top: 0; }
+.day-plan p, .day-plan output { display: block; margin: 6px 0 0; color: var(--ink-2); }
+.day-plan .day-plan-value { color: var(--accent); font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.day-plan .over-text { color: var(--over); }
+.day-plan details { margin-top: 8px; }
+.day-plan summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.day-plan-try { border-top: 1px solid var(--rule); padding-top: 12px; }
+.day-plan-try input { width: 9em; max-width: 100%; font-size: 16px; background: var(--surface); text-align: right; }

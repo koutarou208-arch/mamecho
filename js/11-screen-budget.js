@@ -25,6 +25,7 @@ const BudgetScreen = {
   afterRender() {
     // 編集中なら、入力のたびに下書きへ書き写す
     if (appState.budgetDraft === null) {
+      attachDayBudgetPreview();
       return;
     }
     for (const input of findAll('[data-budget-input]')) {
@@ -70,10 +71,11 @@ function budgetViewHtml(period) {
   const status = budgetStatus(summary.spending, budget, elapsed);
   html += '<div class="stats">' +
     '<div class="stat"><span class="label">予算</span><span class="value num">' + formatYen(budget) + '</span></div>' +
-    '<div class="stat"><span class="label">使った金額</span><span class="value num">' + formatYen(summary.spending) + '</span></div>' +
+    '<div class="stat"><span class="label">記録済みの支出</span><span class="value num">' + formatYen(summary.spending) + '</span></div>' +
     '<div class="stat"><span class="label">残り ' + statusChipHtml(status) + '</span><span class="value num total">' + formatYen(left) + '</span></div>' +
     '</div>';
   html += '<div style="margin-top:14px">' + budgetMeterHtml(summary.spending, budget, elapsed, status) + '</div>';
+  html += dailyBudgetHtml(dailyBudgetPlan(period, todayText()));
   html += '</section>';
 
   // --- カテゴリごと ---
@@ -128,6 +130,60 @@ function budgetViewHtml(period) {
   html += '</div>';
   return html;
 }
+
+/** 今日を含めた残りの日数で、固定費を取っておいた後のお金を分ける。 */
+function dailyBudgetHtml(plan) {
+  if (!plan) {
+    return '';
+  }
+  let html = '<div class="day-plan">' +
+    '<div class="day-plan-row"><strong>今日からの1日予算</strong><span class="small">今日を含む' + plan.days + '日間</span></div>';
+  if (plan.left < 0) {
+    html += '<p class="day-plan-value over-text">予算が ' + formatYen(-plan.left) + ' 不足</p>';
+  } else {
+    html += '<p class="day-plan-value">' + formatYen(plan.daily) + '<span class="small"> / 日</span></p>';
+  }
+  html += '<p class="small">予算の残りから固定費 ' + formatYen(plan.reserved) + ' を引くと、残り ' + formatYen(plan.left) + '</p>';
+  if (plan.items.length) {
+    html += '<details><summary>これからの固定費 ' + plan.items.length + '件</summary>';
+    for (const item of plan.items) {
+      html += '<div class="day-plan-row small"><span>' + formatShortDate(item.date) + '　' +
+        escapeHtml(item.description) + '</span><strong class="num">' + formatYen(item.amount) + '</strong></div>';
+    }
+    html += '</details>';
+  }
+  html += '<p class="small">「毎月の自動記録」のうち、これから自動で入る支出を確保しています。先に入力した支出は予算に反映済みです。</p>' +
+    '<div class="day-plan-try"><label for="dayPlanAmount">今日あといくら使う？</label>' +
+    '<input id="dayPlanAmount" inputmode="numeric" maxlength="24" autocomplete="off" placeholder="例 3,000" aria-label="今日あといくら使う？（円）"></div>' +
+    '<output class="small" id="dayPlanResult" for="dayPlanAmount" aria-live="polite">試算だけで、入出金には記録しません。</output></div>';
+  return html;
+}
+
+/** 試算した金額はこの画面だけで使う。画面を移ると入力も消える。 */
+function attachDayBudgetPreview() {
+  const input = findOne('#dayPlanAmount');
+  if (!input) {
+    return;
+  }
+  const output = findOne('#dayPlanResult');
+  const hint = output.textContent;
+  const plan = dailyBudgetPlan(appState.period, todayText());
+  input.addEventListener('input', () => {
+    const preview = simulateDayBudget(plan, calculateAmount(input.value));
+    if (!input.value.trim()) {
+      output.textContent = hint;
+    } else if (!preview) {
+      output.textContent = '0円以上の金額を入れてください。';
+    } else if (preview.left < 0) {
+      output.textContent = '固定費を確保すると、予算を ' + formatYen(-preview.left) + ' 超えます。';
+    } else if (preview.daily === null) {
+      output.textContent = '今日は最終日です。残りは ' + formatYen(preview.left) + ' です。';
+    } else {
+      output.textContent = '明日からは1日 ' + formatYen(preview.daily) + '。残りは ' + formatYen(preview.left) + ' です。';
+    }
+  });
+}
+
 
 /** 予算のバー（ペースの縦線つき） */
 function budgetMeterHtml(spent, limit, elapsed, status) {

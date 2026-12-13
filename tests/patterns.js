@@ -575,6 +575,7 @@ function runLedgerPatternTests() {
   const random = makeTestRandom(1027);
   const LEDGER_COUNT = 300;
 
+  const dayPlanRule = startRule('家計簿: 固定費と今日からの日額を足しても予算を超えず、最終日までの端数は残り日数より小さい');
   const billMath = startRule('家計簿: カードの請求1回ごとに 合計 = 元金 + 手数料 = 明細の合計');
   const conserve = startRule('家計簿: カードの請求の元金を全部足すと、基準日からカードで使った額 − 返金 + 手入力 + 登録時の借金');
   const partition = startRule('家計簿: カードの請求は「これから」「支払日を過ぎて未記録」「記録済み」「0円以下」にもれなく分かれる');
@@ -603,6 +604,16 @@ function runLedgerPatternTests() {
     const today = addDays('2026-01-01', random.int(0, 729));
     const cards = ledger.accounts.filter((account) => account.kind === 'card');
     const label = '家計簿' + index + '（今日=' + today + '）';
+
+    // 毎月の起点が何日でも、記録済みの生活費から同じ方法で日割りできる。
+    const currentPeriod = periodOf(today);
+    const currentSpending = summarizePeriod(currentPeriod).spending;
+    appState.profile.budgets = { food: currentSpending + index + 1 };
+    const dayPlan = dailyBudgetPlan(currentPeriod, today);
+    const remainder = dayPlan.left - dayPlan.daily * dayPlan.days;
+    recordRule(dayPlanRule, dayPlan.left === index + 1 && remainder >= 0 && remainder < dayPlan.days &&
+      dayPlan.days === daysBetween(today, periodRange(currentPeriod).last) + 1, () => label);
+    appState.profile.budgets = {};
 
     // カードの請求
     for (const card of cards) {
@@ -967,7 +978,7 @@ function runLedgerPatternTests() {
       }
     }
   }
-  for (const rule of [billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, checkExport, organizeRule, backup, csv, csvTwice]) {
+  for (const rule of [dayPlanRule, billMath, conserve, partition, breakdown, aiBills, periods, categories, drill, balances, assetChange, scheduleRule, yearRule, projectionGap, noFalseAlarm, faults, summary, checkExport, organizeRule, backup, csv, csvTwice]) {
     finishRule(rule);
   }
   restoreGlobalsForTest(saved);

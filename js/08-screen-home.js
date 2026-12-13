@@ -299,12 +299,13 @@ function homeMonthCardHtml(period) {
     // 残りの日数と1日あたり
     const remaining = budget - summary.spending;
     if (isCurrent) {
-      const range = periodRange(period);
-      const daysLeft = daysBetween(todayText(), range.end);
-      if (remaining >= 0) {
-        html += '<p class="small" style="margin-top:10px">1日あたり <strong class="num">' + formatYen(Math.floor(remaining / Math.max(1, daysLeft))) + '</strong> まで<span class="muted"> · あと' + daysLeft + '日</span></p>';
-      } else {
-        html += '<p class="small" style="margin-top:10px">予算を <strong class="num">' + formatYen(-remaining) + '</strong> 超えています</p>';
+      const plan = dailyBudgetPlan(period, todayText());
+      if (plan) {
+        const label = plan.left < 0 ? '予算が ' + formatYen(-plan.left) + ' 不足' : '1日あたり ' + formatYen(plan.daily);
+        html += '<div class="day-plan-row small"><strong>' + label + '</strong>' +
+          '<button class="link-btn" data-action="go" data-screen="budget">予算を試算する ›</button></div>' +
+          '<p class="small muted">今日を含む' + plan.days + '日間' +
+          (plan.reserved > 0 ? ' · 固定費 ' + formatYen(plan.reserved) + ' を引いた目安' : '') + '</p>';
       }
     } else {
       html += '<p class="small muted" style="margin-top:10px">' + (remaining >= 0 ? '予算内で終わりました（' + formatYen(remaining) + ' 残り）' : formatYen(-remaining) + ' 予算を超えました') + '</p>';

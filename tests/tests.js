@@ -2090,3 +2090,54 @@ function printResults() {
 }
 
 // 実行と結果の表示は tests/finish.js（全パターンのテスト tests/patterns.js のあとに動かすため）
+
+section('固定費を取り置いた1日予算');
+{
+  const saved = saveGlobalsForTest();
+  installLedgerForTest({
+    startDay: 25, accounts: [makeCard('test')], records: [
+      buy('2026-12-26', 1500),
+      buy('2027-01-12', 3500, { description: '通信' }),
+      buy('2027-01-13', 6000, { type: 'transfer' }),
+      buy('2027-01-15', 8000, { category: 'tradeLoss' }),
+      buy('2027-01-16', 2000, { include: false }),
+    ],
+  });
+  const period = { year: 2026, month: 12 };
+  const rule = { id: 'rent', description: '家賃', category: 'housing', day: 31, account: 'test-card',
+    amount: 40000, startMonth: '2026-12', generatedUntil: '2026-11' };
+  appState.profile.recurring = [
+    rule, { ...rule, id: 'phone', description: '通信', day: 12, amount: 3500 },
+    { ...rule, id: 'next', description: '次の期', day: 25 },
+    { ...rule, id: 'pay', day: 9, type: 'income' }, { ...rule, id: 'missing', account: 'deleted' },
+    { ...rule, id: 'loss', category: 'tradeLoss' }, { ...rule, id: 'later', startMonth: '2027-02' },
+    { ...rule, id: 'done', generatedUntil: '2026-12' },
+    { ...rule, id: 'last', description: '月会費', amount: 2000, day: 24 },
+  ];
+  const today = '2026-12-30';
+  same('予算がないときは出さない', dailyBudgetPlan(period, today), null);
+  appState.profile.budgets = { food: 27000, housing: 40000 };
+  const before = JSON.stringify([appState.monthly, appState.profile]);
+  const plan = dailyBudgetPlan(period, today);
+  same('25日始まり・年越しで今日と翌月24日を含む', plan.days, 26);
+  same('先に記録した通信費は一度だけ。振替と株の損失は除く', plan.recorded, 5000);
+  same('未記録の2件だけを日付順に並べる', plan.items.map(item => item.date).join(), '2026-12-31,2027-01-24');
+  same('家賃と月会費を確保', plan.reserved, 42000);
+  same('残額', plan.left, 20000);
+  same('1円未満切り捨て', plan.daily, 769);
+  same('今日あと5000円なら明日から600円ずつ', simulateDayBudget(plan, 5000).daily, 600);
+  same('予算超過の額', simulateDayBudget(plan, 21000).left, -1000);
+  same('負の金額は試算しない', simulateDayBudget(plan, -5), null);
+  same('計算しても記録や設定が変わらない', JSON.stringify([appState.monthly, appState.profile]), before);
+  same('過去の期間は出さない', dailyBudgetPlan(period, '2027-01-25'), null);
+  same('翌月の期間は出さない', dailyBudgetPlan(period, '2026-12-24'), null);
+  appState.profile.settings.startDay = 1;
+  appState.profile.budgets = { housing: 30000 };
+  appState.profile.recurring = [rule];
+  const feb = dailyBudgetPlan({ year: 2028, month: 2 }, '2028-02-29');
+  same('月末指定はうるう年の最終日', feb.items[0].date, '2028-02-29');
+  same('不足額を残す', feb.left, -10000);
+  same('日額は負にしない', feb.daily, 0);
+  same('最終日には翌日の日額を出さない', simulateDayBudget(feb, 0).daily, null);
+  restoreGlobalsForTest(saved);
+}
