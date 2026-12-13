@@ -995,6 +995,52 @@ function totalBudget() {
 }
 
 /**
+ * 今の予算から、記録した生活費と、これから自動で記録する固定費を引く。
+ * 先の日付で入力した生活費も、すでに spending に入っている。
+ * 日付の区切り、月末の扱い、重なりの確認は自動記録とそろえる。家計簿には書き込まない。
+ */
+function dailyBudgetPlan(period, today) {
+  const range = periodRange(period);
+  const budget = totalBudget();
+  if (today < range.start || today >= range.end || budget <= 0) {
+    return null;
+  }
+  const recorded = summarizeRange(range).spending;
+  let reserved = 0;
+  const items = [];
+  for (const rule of appState.profile.recurring || []) {
+    const amount = Number(rule.amount);
+    if (!accountById[rule.account] || recurringTypeOf(rule) !== 'expense' ||
+        rule.category === 'tradeLoss' || rule.category === 'trade' ||
+        !Number.isSafeInteger(amount) || amount <= 0) {
+      continue;
+    }
+    for (const due of recurringDueList(rule, range.last)) {
+      if (due.date < today || hasSimilarTransaction(appState.monthly[due.month] || [], rule, due.month)) {
+        continue;
+      }
+      items.push({ date: due.date, description: rule.description || '固定費', amount: amount });
+      reserved += amount;
+    }
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  const days = daysBetween(today, range.end);
+  const left = budget - recorded - reserved;
+  return { days, recorded, reserved, items, left, daily: Math.max(0, Math.floor(left / days)) };
+}
+
+/** 今日さらに使ったら、明日からいくらずつに分けられるか。最終日は残額だけ返す。 */
+function simulateDayBudget(plan, amount) {
+  if (!plan || !Number.isSafeInteger(amount) || amount < 0) {
+    return null;
+  }
+  const left = plan.left - amount;
+  const daily = plan.days === 1 ? null : Math.max(0, Math.floor(left / (plan.days - 1)));
+  return { left, daily };
+}
+
+
+/**
  * 予算の使い具合を3段階で判定する。
  *   'good' … 順調
  *   'warn' … 注意（8割をこえた、または日数のペースより使いすぎ）
